@@ -32,4 +32,24 @@ class IdeBuildEnvironmentSnapshotTest {
         assertNull(IdeBuildEnvironmentSnapshot.from(id, 100, null))
         assertNull(IdeBuildEnvironmentSnapshot.from("bad/id", 100, sample()))
     }
+
+    @Test fun runOutcomeIsBoundToExactRunLineageAndDoesNotClaimCiEvidence() {
+        val failed = IdeBuildEnvironmentSnapshot.from(id, 100, sample(),
+            runOutcome = BuildEnvironmentSnapshot.RunOutcome.FAILED)!!
+        assertEquals(BuildEnvironmentSnapshot.RunOutcome.FAILED, failed.runOutcome)
+        assertEquals(BuildEnvironmentSnapshot.EvidenceTag.UNKNOWN, failed.evidence)
+        val differentRun = IdeBuildEnvironmentSnapshot.from(id, 101, sample(),
+            runOutcome = BuildEnvironmentSnapshot.RunOutcome.SUCCEEDED)!!
+        assertNull(IdeBuildEnvironmentSnapshot.compare(failed, differentRun))
+    }
+
+    @Test fun historyOutcomeRequiresConsistentObservedExit() {
+        assertEquals(BuildEnvironmentSnapshot.RunOutcome.SUCCEEDED, IdeBuildEnvironmentSnapshot.outcomeFor("success", 0))
+        assertEquals(BuildEnvironmentSnapshot.RunOutcome.FAILED, IdeBuildEnvironmentSnapshot.outcomeFor("failed", 1))
+        assertEquals(BuildEnvironmentSnapshot.RunOutcome.CANCELLED, IdeBuildEnvironmentSnapshot.outcomeFor("cancelled", null))
+        assertEquals(BuildEnvironmentSnapshot.RunOutcome.STOPPED, IdeBuildEnvironmentSnapshot.outcomeFor("stopped", null))
+        assertEquals(BuildEnvironmentSnapshot.RunOutcome.UNKNOWN, IdeBuildEnvironmentSnapshot.outcomeFor("failed", -1))
+        assertEquals(BuildEnvironmentSnapshot.RunOutcome.UNKNOWN, IdeBuildEnvironmentSnapshot.outcomeFor("failed", null))
+        assertEquals(BuildEnvironmentSnapshot.RunOutcome.UNKNOWN, IdeBuildEnvironmentSnapshot.outcomeFor("success", 1))
+    }
 }

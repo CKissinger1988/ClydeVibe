@@ -5,8 +5,18 @@ import dev.clydevibe.term.BuildEnvironmentSnapshot
 
 /** Project an existing IDE observation without claiming unobserved tools or environment flags. */
 internal object IdeBuildEnvironmentSnapshot {
+    /** Derive only from retained local task history; never infer CI or a process exit from a label. */
+    fun outcomeFor(status: String, exitCode: Int?): BuildEnvironmentSnapshot.RunOutcome = when {
+        status == "cancelled" -> BuildEnvironmentSnapshot.RunOutcome.CANCELLED
+        status == "stopped" -> BuildEnvironmentSnapshot.RunOutcome.STOPPED
+        status == "success" && exitCode == 0 -> BuildEnvironmentSnapshot.RunOutcome.SUCCEEDED
+        status == "failed" && exitCode != null && exitCode > 0 -> BuildEnvironmentSnapshot.RunOutcome.FAILED
+        else -> BuildEnvironmentSnapshot.RunOutcome.UNKNOWN
+    }
+
     fun from(runId: String, startedAt: Long, sample: RunEnvironmentObservation.Sample?,
-             ownerReviewed: Boolean = false): BuildEnvironmentSnapshot.Snapshot? {
+             ownerReviewed: Boolean = false,
+             runOutcome: BuildEnvironmentSnapshot.RunOutcome = BuildEnvironmentSnapshot.RunOutcome.UNKNOWN): BuildEnvironmentSnapshot.Snapshot? {
         if (sample == null || startedAt <= 0) return null
         val lineage = AgentTaskIdentity.create(runId, startedAt) ?: return null
         val versions = BuildEnvironmentSnapshot.tools.associateWith { tool ->
@@ -17,7 +27,7 @@ internal object IdeBuildEnvironmentSnapshot {
         val snapshot = BuildEnvironmentSnapshot.Snapshot(lineage, versions, target,
             BuildEnvironmentSnapshot.envKeys.associateWith { null },
             if (ownerReviewed) BuildEnvironmentSnapshot.EvidenceTag.OWNER_REVIEWED
-            else BuildEnvironmentSnapshot.EvidenceTag.UNKNOWN)
+            else BuildEnvironmentSnapshot.EvidenceTag.UNKNOWN, runOutcome)
         return snapshot.takeIf { BuildEnvironmentSnapshot.encode(it) != null }
     }
 
@@ -25,6 +35,7 @@ internal object IdeBuildEnvironmentSnapshot {
         appendLine("Run lineage: ${snapshot.lineage}")
         appendLine("Declared target: ${snapshot.target ?: "unspecified"}")
         appendLine("Evidence tag: ${snapshot.evidence.name}")
+        appendLine("Observed task outcome: ${snapshot.runOutcome.name}")
         appendLine("System tool versions")
         BuildEnvironmentSnapshot.tools.forEach { appendLine("• $it: ${snapshot.tools[it] ?: "unknown"}") }
         appendLine("Environment setting presence")

@@ -102,6 +102,7 @@ import dev.clydevibe.term.CheckpointCommittedTree
 import dev.clydevibe.term.CheckpointRecoveryDrill
 import dev.clydevibe.term.LiveQuotaSignalDetector
 import dev.clydevibe.term.SourceSessionEvidence
+import dev.clydevibe.term.QuotaReviewWatch
 import dev.clydevibe.term.OptInRetryPolicy
 import dev.clydevibe.term.OwnershipFailoverGuard
 import dev.clydevibe.term.WorkspaceStatePreflight
@@ -185,6 +186,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private lateinit var statusDot: TextView
     private lateinit var statusLabel: TextView
     private lateinit var statusGrid: TextView
+    private lateinit var quotaWatchAction: TextView
+    private var quotaWatchSource: TerminalSession? = null
+    private var quotaWatch: QuotaReviewWatch.Watch? = null
+    private var quotaWatchForeground = false
+    private var quotaWatchOffered = false
+    private var quotaWatchLastCheckElapsed = 0L
+    private val quotaWatchTick = Runnable { refreshQuotaWatch() }
     private lateinit var overlay: LinearLayout
     private lateinit var gitSidebar: GitSidebar
     private lateinit var overlayStage: TextView
@@ -1114,10 +1122,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onResume() {
         super.onResume()
+        quotaWatchForeground = true
         HeyClydeWakeService.register(this, heyClydeReceiver)
     }
 
     override fun onPause() {
+        quotaWatchForeground = false
+        clearQuotaWatch()
         localDictation.cancel()
         try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
         super.onPause()
@@ -1445,6 +1456,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     override fun onDestroy() {
+        clearQuotaWatch()
         externalReviewDialog?.setOnDismissListener(null)
         externalReviewDialog?.dismiss()
         externalReviewDialog = null
@@ -1905,6 +1917,17 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         statusBar.addView(statusDot)
         statusBar.addView(statusLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        quotaWatchAction = TextView(this).apply {
+            textSize = 11f
+            setTextColor(0xFFE3B45B.toInt())
+            setPadding((8 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isClickable = true
+            visibility = View.GONE
+            setOnClickListener { handleQuotaWatchAction() }
+        }
+        statusBar.addView(quotaWatchAction)
         statusBar.addView(statusGrid)
         extraKeys = ExtraKeysView(this, termView)
         refreshExtraKeys()
@@ -4708,6 +4731,90 @@ jobs:
                 }
             }
         })
+    }
+
+    private fun clearQuotaWatch() {
+        quotaWatch = null
+        quotaWatchSource = null
+        quotaWatchOffered = false
+        quotaWatchLastCheckElapsed = 0L
+        if (::quotaWatchAction.isInitialized) {
+            quotaWatchAction.removeCallbacks(quotaWatchTick)
+            quotaWatchAction.visibility = View.GONE
+        }
+    }
+
+    private fun quotaWatchIdentity(source: TerminalSession): String =
+        "pty:${source.id}:${source.startedAtMs}"
+
+    private fun armQuotaReviewWatch(source: TerminalSession) {
+        val svc = service ?: return
+        val paused = handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false)
+        val state = svc.ownershipFailoverState(source, paused)
+        val revisionId = AgentTaskIdentity.create(svc.stableSessionProfileId(source), source.taskUpdatedAtMs)
+        if (!quotaWatchForeground || state == null || !OwnershipFailoverGuard.check(state).failoverAllowed ||
+            source.kind == SessionKind.SHELL || !::quotaWatchAction.isInitialized) {
+            Toast.makeText(this, "Claim the running agent task before watching for quota.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Watch for quota limits?")
+            .setMessage("For five minutes while this screen remains active, watch this exact task and terminal for fresh quota evidence. If an eligible alternate is available, the footer offers a review action. No prompt, command or new agent starts automatically.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Watch once") { _, _ ->
+                if (AgentTaskIdentity.create(service?.stableSessionProfileId(source), source.taskUpdatedAtMs) != revisionId ||
+                    !quotaWatchForeground) return@setPositiveButton
+                clearQuotaWatch()
+                quotaWatch = QuotaReviewWatch.arm(revisionId, quotaWatchIdentity(source),
+                    System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime())
+                quotaWatchSource = source
+                refreshQuotaWatch()
+            }.show()
+    }
+
+    private fun evaluateQuotaWatch(): QuotaReviewWatch.Evaluation? {
+        val watch = quotaWatch ?: return null
+        val source = quotaWatchSource ?: return null
+        val now = System.currentTimeMillis()
+        val paused = handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false)
+        val svc = service
+        val state = svc?.ownershipFailoverState(source, paused, now)
+        val activeClaim = state?.let(OwnershipFailoverGuard::check)?.failoverAllowed == true
+        val lineage = svc?.taskLineageId(source)
+        return QuotaReviewWatch.evaluate(watch,
+            AgentTaskIdentity.create(svc?.stableSessionProfileId(source), source.taskUpdatedAtMs),
+            quotaWatchIdentity(source), now, android.os.SystemClock.elapsedRealtime(),
+            source.taskUpdatedAtMs, source.startedAtMs, quotaWatchForeground, paused, activeClaim,
+            source.failureSignalForReview(now),
+            lineage != null && handoffTargets(source.kind, lineage, now, source.workspaceName).isNotEmpty())
+    }
+
+    private fun refreshQuotaWatch() {
+        quotaWatchLastCheckElapsed = android.os.SystemClock.elapsedRealtime()
+        val result = evaluateQuotaWatch()
+        if (result == null || result.status == QuotaReviewWatch.Status.DISARMED) {
+            clearQuotaWatch()
+            return
+        }
+        // Keep the arm until the owner selects the offer; every tap revalidates fresh evidence.
+        if (::quotaWatchAction.isInitialized) {
+            val ready = result.status == QuotaReviewWatch.Status.READY
+            quotaWatchOffered = ready
+            quotaWatchAction.text = if (ready) "Review quota" else "Cancel watch"
+            quotaWatchAction.contentDescription = if (ready) "Review alternate after quota evidence" else "Cancel foreground quota watch"
+            quotaWatchAction.tooltipText = result.reason
+            quotaWatchAction.visibility = View.VISIBLE
+            quotaWatchAction.removeCallbacks(quotaWatchTick)
+            quotaWatchAction.postDelayed(quotaWatchTick, 15_000L)
+        }
+    }
+
+    private fun handleQuotaWatchAction() {
+        val offered = quotaWatchOffered
+        val result = if (offered) evaluateQuotaWatch() else null
+        val source = quotaWatchSource
+        clearQuotaWatch()
+        if (offered && result?.status == QuotaReviewWatch.Status.READY && source != null) reviewAgentHandoff(source)
+        else if (offered) Toast.makeText(this, "Quota review is no longer available. Watch again if needed.", Toast.LENGTH_SHORT).show()
     }
 
     private fun reviewAgentHandoff(source: TerminalSession) {
@@ -7623,6 +7730,8 @@ jobs:
                         menu.menu.add("Review with another agent").isEnabled = target.taskTitle != null &&
                             !target.userClosed && target.taskState != AgentTaskState.COMPLETE &&
                             service?.taskLineageId(target)?.let { handoffTargets(target.kind, it, workspace = target.workspaceName).isNotEmpty() } == true
+                        menu.menu.add("Watch task quota once").isEnabled = target.taskTitle != null &&
+                            target.kind != SessionKind.SHELL && target.isRunning && target.taskState == AgentTaskState.IN_PROGRESS
                         menu.menu.add("View saved checkpoint").isEnabled = target.taskTitle != null
                         menu.menu.add("Update task state").isEnabled = target.taskTitle != null
                         menu.menu.add("Claim task").isEnabled = target.taskTitle != null &&
@@ -7668,6 +7777,11 @@ jobs:
                                 "Review with another agent" -> {
                                     dialog?.dismiss()
                                     reviewAgentHandoff(target)
+                                    true
+                                }
+                                "Watch task quota once" -> {
+                                    dialog?.dismiss()
+                                    armQuotaReviewWatch(target)
                                     true
                                 }
                                 "Set / edit task" -> {
@@ -8766,6 +8880,7 @@ jobs:
             updateStatusBar()
         }
         if (s === splitSession) splitTerminalView?.onSessionChanged()
+        if (s === quotaWatchSource && android.os.SystemClock.elapsedRealtime() - quotaWatchLastCheckElapsed >= 500L) refreshQuotaWatch()
     }
 
     override fun onSessionTitle(s: TerminalSession) {
@@ -8788,6 +8903,7 @@ jobs:
     override fun onSessionOpenUrl(s: TerminalSession, url: String) = confirmOpenUrl(url)
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
+        if (s === quotaWatchSource) clearQuotaWatch()
         if (s === splitSession) setSplitTerminalSession(null)
         finishGitOperation(s, exitCode)
         if (env.speakAgentCompletions && isAgentSession(s)) {

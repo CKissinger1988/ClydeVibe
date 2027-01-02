@@ -23,6 +23,8 @@ internal object BuildEnvironmentSnapshot {
 
     /** Result evidence tag. Bounded; never fabricates live results. */
     enum class EvidenceTag { UNKNOWN, CI_PASSED, CI_FAILED, OWNER_REVIEWED }
+    /** Locally observed task-process outcome, kept separate from CI/review evidence. */
+    enum class RunOutcome { UNKNOWN, SUCCEEDED, FAILED, CANCELLED, STOPPED }
 
     /**
      * A metadata-only build environment snapshot.
@@ -39,6 +41,7 @@ internal object BuildEnvironmentSnapshot {
         val target: String?,
         val envPresent: Map<String, Boolean?>,
         val evidence: EvidenceTag,
+        val runOutcome: RunOutcome = RunOutcome.UNKNOWN,
     )
 
     /** Bounded comparison between two snapshots: only changed tools/flags are reported. */
@@ -106,6 +109,7 @@ internal object BuildEnvironmentSnapshot {
                 snapshot.envPresent.forEach { (key, present) -> put(key, present ?: JSONObject.NULL) }
             })
             put("evidence", snapshot.evidence.name)
+            put("runOutcome", snapshot.runOutcome.name)
         }
         require(encoded.toString().length <= maxSnapshotSize) { "Snapshot too large" }
         encoded
@@ -123,7 +127,10 @@ internal object BuildEnvironmentSnapshot {
             else sanitizeTarget(rawTarget) ?: error("Invalid target")
         val envPresent = sanitizeEnvPresent(row.optJSONObject("env")) ?: error("Invalid env flags")
         val evidence = sanitizeEvidence(row.get("evidence")) ?: error("Invalid evidence tag")
-        Snapshot(lineage, tools, target, envPresent, evidence)
+        val runOutcome = if (row.has("runOutcome"))
+            RunOutcome.values().firstOrNull { it.name == row.getString("runOutcome") } ?: error("Invalid run outcome")
+        else RunOutcome.UNKNOWN
+        Snapshot(lineage, tools, target, envPresent, evidence, runOutcome)
     }.getOrNull()
 
     /** Compares two snapshots, reporting only bounded changes. */
@@ -148,5 +155,5 @@ internal object BuildEnvironmentSnapshot {
     }.getOrNull()
 
     private val allowedJsonKeys: Set<String> =
-        setOf("lineage", "tools", "target", "env", "evidence")
+        setOf("lineage", "tools", "target", "env", "evidence", "runOutcome")
 }
