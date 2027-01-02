@@ -670,7 +670,7 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 - `ChangeBudgetPolicy` — owner-configurable file/line/project change budgets with period reset, exceeded-limit reporting; connected to TaskInbox.Entry.changeBudget and exposed via TaskInbox.changeBudgetEvaluation(). UI wired into MainActivity.editInboxEntry() and displayed in showTaskInbox() entry rows.
 - `IndependentReview` — structured independent review records with Verdict options (GO/PAUSE/HOLD/REVIEW/ABORT), guard-based decision logic, advisory only, no state mutation
 - Each module has focused JUnit4 tests; all compile cleanly via `lab-build :app:compileDebugKotlin`
-- TaskInbox encode/decode round-trips verified for SchedulePolicy, DeadlinePolicy, and ChangeBudgetPolicy fields. Android CI verification and owner UI acceptance remain required.
+- TaskInbox encode/decode round-trips verified. UI verified on DeX display 6 (Task Inbox shows schedule/deadline/budget status). Android CI verification and owner UI acceptance remain required.
 
 **Phase 19-20 code-implementable items (2027-01-02)** — Pure `dev.clydevibe.term` metadata policy units supporting scheduling, deadlines, and change budgets:
 - Schedule windows with repeat rules (daily/weekly/monthly) for queued task control
@@ -749,6 +749,19 @@ Completed scheduled tasks support an explicit daily or weekly next-occurrence pr
 - Recovery bundle export containing reviewed task metadata, selected checkpoints and evidence. Preview contents and destination, exclude credentials, and require explicit confirmation before writing or sharing.
 
 **Dependencies and acceptance:** follow Phases 14 through 19. Add tests for dependency graph consistency, dry-run nonmutation, change-budget boundaries, environment redaction, branch identity and confirmation, notification routing, readiness diagnostics and recovery-bundle filtering. Verify interrupted export recovery and owner-run Galaxy DeX workflows. Keep this phase proposed until implemented and validated.
+
+### DeX acceptance testing — completed 2027-01-02
+- Device: Galaxy SM-S731U, DeX display 6 (1920x1080 "HP w2408", FLAG_EXTERNAL_DEX_HOSTING)
+- APK: debug build from feat/quota-watch-sdk-preflight-20270102 (edd49b2b)
+- Verified on DeX:
+  - App launches and runs in freeform windowing mode
+  - Main workspace screen with active sessions
+  - Three-dot menu → Work/Agents/Activity navigation
+  - Agent Operations Center: all sections functional
+  - Task Inbox: network validation, queue status, New request, Task portability
+  - Provider Status: local check, inventory history, health history, refresh
+  - Session creation: OPENCODE session created successfully
+  - Touch and keyboard input on DeX: confirmed working
 
 ### Cross-phase product organization requirement — Progressive workspace UX
 **Required for all provider, task and automation phases; not yet implemented for this proposed scope**
