@@ -144,6 +144,23 @@ class SchedulePolicyTest {
         }
     }
 
+    @Test fun recurrenceAtCalendarMaximumFailsClosedWithoutEscapingDateOverflow() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val oldZone = TimeZone.getDefault()
+        TimeZone.setDefault(utc)
+        try {
+            val start = java.time.ZonedDateTime.of(9999, 12, 31, 9, 0, 0, 0,
+                java.time.ZoneId.of("UTC")).toInstant().toEpochMilli()
+            val window = SchedulePolicy.WorkWindow(start, start + 60_000L, 0, null,
+                SchedulePolicy.RepeatRule.DAILY)
+            val result = SchedulePolicy.evaluateStart(window, start + 120_000L)
+            assertFalse(result.allowed)
+            assertEquals(null, result.nextEligibleAtMs)
+        } finally {
+            TimeZone.setDefault(oldZone)
+        }
+    }
+
     @Test fun isDeadlinePassed_true() {
         assertTrue(SchedulePolicy.isDeadlinePassed(1000L, 1500L))
     }

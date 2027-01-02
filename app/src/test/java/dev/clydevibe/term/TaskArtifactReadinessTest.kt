@@ -28,7 +28,7 @@ class TaskArtifactReadinessTest {
         assertEquals("prereq-001", result.prerequisiteTaskId)
         assertTrue(result.reason.contains("verified"))
         assertNotNull(result.expiresAtMs)
-        assertEquals(10300000L, result.expiresAtMs) // 10000 + 300000
+        assertEquals(310000L, result.expiresAtMs) // 10,000 + 300,000
     }
 
     @Test fun check_matchingUppercaseHash_ready() {
@@ -46,12 +46,12 @@ class TaskArtifactReadinessTest {
             null,
             10000L
         )
-        // nowMs = 10300001 (1 ms after expiry)
+        // nowMs = 310001 (1 ms after expiry)
         val result = TaskArtifactReadiness.check(
             receipt,
             1024L,
             "a".repeat(64),
-            10300001L
+            310001L
         )
         assertFalse(result.ready)
         assertTrue(result.reason.contains("expired"))

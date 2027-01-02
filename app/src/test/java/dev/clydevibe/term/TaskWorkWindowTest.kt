@@ -12,6 +12,7 @@ class TaskWorkWindowTest {
         assertEquals(start, TaskWorkWindow.parse(TaskWorkWindow.format(start, ZoneId.of("Asia/Tokyo"))))
         assertNull(TaskWorkWindow.parse("2027-01-01T10:00:00"))
         assertNull(TaskWorkWindow.parse("2027-02-30T10:00:00Z"))
+        assertNull(TaskWorkWindow.parse("+10000-01-01T00:00:00Z"))
         val schedule = TaskWorkWindow.Schedule(start, start + 1000, start + 2000)
         fun at(now: Long) = TaskWorkWindow.review(schedule, start - 10000, now, false)
         assertEquals(TaskWorkWindow.Window.EARLY, at(start - 1).window)

@@ -54,3 +54,5 @@ Blockers (owner action)
 - Decide whether alpha builds should use the stable key. That makes every alpha update-compatible with the eventual stable release, but a leaked alpha pipeline would expose the stable key's signing power.
 
 Remaining roadmap work is tracked in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md` and `AGENT_HANDOFF.md`.
+
+2027-01-02: Subsequent handback and authenticated Copilot reconciliation are recorded in the canonical AGENT_HANDOFF.md, not duplicated here. The signing results above remain historical observations; do not infer current signing or device acceptance from them.

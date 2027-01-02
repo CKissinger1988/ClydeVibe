@@ -22,6 +22,8 @@ class TaskRepeatTest {
         val scheduled = TaskInbox.changeSchedule(entry, TaskWorkWindow.Schedule(253402300799999L), 110)!!
         val complete = TaskInbox.complete(scheduled, 150)!!
         assertNull(TaskRepeat.create(complete, scheduled.schedule.earliest!!, TaskRepeat.Interval.DAILY, zone, 200))
+        val lastDay = ZonedDateTime.of(9999, 12, 31, 9, 0, 0, 0, zone).toInstant().toEpochMilli()
+        assertNull(TaskRepeat.next(lastDay, TaskRepeat.Interval.DAILY, zone))
     }
 
     @Test fun repeatedAdvanceOnlyConsumesCompletedRules() {

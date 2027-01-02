@@ -139,4 +139,34 @@ class LiveQuotaSignalDetectorTest {
             RecentProviderFailureSignals.Signal(ProviderFailoverPolicy.FailureClass.QUOTA, 1000L), SessionKind.SHELL))
         assertNull(prior.reason)
     }
+
+    @Test fun sessionExitCorrelatesOnlyRecentOutputFromThatSession() {
+        val recent = RecentProviderFailureSignals.Signal(
+            ProviderFailoverPolicy.FailureClass.QUOTA, 10_000L
+        )
+        val signal = LiveQuotaSignalDetector.fromSessionResult(
+            SessionKind.CODEX, 1, 12_000L, recent
+        )!!
+        assertEquals(ProviderFailoverPolicy.FailureClass.QUOTA, signal.failureClass)
+        assertEquals(1, signal.exitCode)
+        assertEquals(10_000L, signal.observedAtMs)
+        assertEquals(SessionKind.CODEX, signal.sourceKind)
+
+        val stale = LiveQuotaSignalDetector.fromSessionResult(
+            SessionKind.CODEX, 1, 400_001L, recent
+        )!!
+        assertEquals(ProviderFailoverPolicy.FailureClass.TOOL, stale.failureClass)
+        assertEquals(400_001L, stale.observedAtMs)
+        assertFalse(LiveQuotaSignalDetector.evaluate(400_001L, stale).quotaExhausted)
+    }
+
+    @Test fun sessionExitOnly429RemainsUnknownAndMissingExitTimeFailsClosed() {
+        val exitOnly = LiveQuotaSignalDetector.fromSessionResult(
+            SessionKind.CODEX, 429, 12_000L, null
+        )!!
+        assertEquals(ProviderFailoverPolicy.FailureClass.UNKNOWN, exitOnly.failureClass)
+        assertEquals(429, exitOnly.exitCode)
+        assertFalse(LiveQuotaSignalDetector.evaluate(12_000L, exitOnly).quotaExhausted)
+        assertNull(LiveQuotaSignalDetector.fromSessionResult(SessionKind.CODEX, 1, null, null))
+    }
 }

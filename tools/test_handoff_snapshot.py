@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local Git fixtures; no device, network, or external provider needed."""
 import pathlib
+import os
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,31 @@ HELPER = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/assets/scri
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_timeout_kills_group_after_leader_exits(self):
+        import importlib.util
+        import time
+        spec = importlib.util.spec_from_file_location("handoff_snapshot", HELPER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        child_pid = self.repo / "child.pid"
+        helper = self.repo / "leader.py"
+        helper.write_text("#!/bin/sh\nsleep 30 &\necho $! > \"$1\"\nexit 0\n")
+        start = time.monotonic()
+        with self.assertRaisesRegex(ValueError, "snapshot timeout"):
+            module.bounded_output(["/bin/sh", str(helper), str(child_pid)], timeout=0.2)
+        self.assertLess(time.monotonic() - start, 3)
+        pid = int(child_pid.read_text())
+        for _ in range(30):
+            try:
+                state = pathlib.Path(f"/proc/{pid}/stat").read_text().split()[2]
+            except FileNotFoundError:
+                break
+            if state == "Z":
+                break
+            time.sleep(0.02)
+        else:
+            self.fail("pipe-holding descendant survived cleanup")
+
     def test_python_path_check_uses_python3(self):
         import json
         import os

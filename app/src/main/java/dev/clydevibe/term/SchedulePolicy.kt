@@ -1,6 +1,7 @@
 package dev.clydevibe.term
 
 import java.time.Instant
+import java.time.DateTimeException
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -55,7 +56,8 @@ internal object SchedulePolicy {
 
   /** Evaluate an explicit window and local-calendar recurrences without preceding its anchor. */
   fun evaluateStart(window: WorkWindow?, nowMs: Long): StartEvaluation {
-    if (window == null || nowMs <= 0L) return StartEvaluation(false, "No valid work window or clock.", null)
+    if (window == null || nowMs !in 1..TaskWorkWindow.MAX_TIME ||
+      window.endInstantMs > TaskWorkWindow.MAX_TIME) return StartEvaluation(false, "No valid work window or clock.", null)
     if (nowMs < window.startInstantMs) return StartEvaluation(false,
       "Current time outside scheduled work window.", window.startInstantMs)
     val repeat = window.repeat ?: RepeatRule.NONE
@@ -96,10 +98,12 @@ internal object SchedulePolicy {
       if (current >= window.startInstantMs && current <= nowMs && nowMs - current < duration) {
         StartEvaluation(true, "Within scheduled work window.", null)
       } else {
-        val upcoming = at(next(currentDate)).takeIf { it > nowMs && it >= window.startInstantMs }
+        val upcoming = at(next(currentDate)).takeIf { it > nowMs && it >= window.startInstantMs && it <= TaskWorkWindow.MAX_TIME }
         StartEvaluation(false, "Current time outside scheduled work window.", upcoming)
       }
-    } catch (_: RuntimeException) {
+    } catch (_: DateTimeException) {
+      StartEvaluation(false, "Work window recurrence could not be evaluated.", null)
+    } catch (_: ArithmeticException) {
       StartEvaluation(false, "Work window recurrence could not be evaluated.", null)
     }
   }

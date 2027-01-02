@@ -100,6 +100,19 @@ internal object LiveQuotaSignalDetector {
         return Signal(recent.failure, null, recent.observedAtMs, sourceKind, null)
     }
 
+    /** Combine a session's bounded output hint with its own recorded process exit. */
+    fun fromSessionResult(
+        sourceKind: SessionKind,
+        exitCode: Int?,
+        exitObservedAtMs: Long?,
+        recent: RecentProviderFailureSignals.Signal?,
+    ): Signal? {
+        val prior = fromRecent(recent, sourceKind)
+        if (exitCode == null) return prior
+        val exitedAt = exitObservedAtMs ?: return null
+        return recordExitResult(sourceKind, exitCode, exitedAt, prior)
+    }
+
     /** Evaluate whether accumulated live evidence supports quota exhaustion.
      * Returns advisory only; never auto-executes. */
     fun evaluate(

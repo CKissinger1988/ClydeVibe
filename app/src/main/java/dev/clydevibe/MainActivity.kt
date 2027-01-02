@@ -4701,8 +4701,7 @@ jobs:
         }
         val suggestion = AutoFailoverPolicy.suggestFromObservedFailure(
             handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false), source.kind, targets,
-            LiveQuotaSignalDetector.evaluate(now, LiveQuotaSignalDetector.fromRecent(
-                source.recentFailureSignalForReview(), source.kind)).signal?.failureClass)
+            LiveQuotaSignalDetector.evaluate(now, source.failureSignalForReview(now)).signal?.failureClass)
         AlertDialog.Builder(this)
             .setTitle(if (suggestion.eligible) "Quota limit suggested · review alternate" else "Review task with another agent")
             .setItems(targets.map {
