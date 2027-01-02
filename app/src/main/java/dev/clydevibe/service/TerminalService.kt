@@ -34,6 +34,7 @@ import dev.clydevibe.term.WorkspaceProfileCompatibility
 import dev.clydevibe.term.AgentActivityJournal
 import dev.clydevibe.term.AgentTaskIdentity
 import dev.clydevibe.term.AgentTaskOwnership
+import dev.clydevibe.term.OwnershipFailoverGuard
 import dev.clydevibe.term.SessionRecoveryPolicy
 import dev.clydevibe.term.TerminalBookmark
 import dev.clydevibe.term.TerminalBookmarkRules
@@ -298,6 +299,19 @@ class TerminalService : Service(), TerminalSession.Listener {
 
     internal fun activeTaskOwners(lineage: String?): Set<String> =
         AgentTaskOwnership.owners(taskAssignments(), lineage)
+
+    /** Read-only failover evidence bound to this exact active session, profile and task revision. */
+    internal fun ownershipFailoverState(
+        source: TerminalSession,
+        ownerPausedFailover: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ): OwnershipFailoverGuard.OwnershipState? {
+        if (source !in sessions || source.userClosed || !source.isRunning) return null
+        return AgentTaskOwnership.failoverState(
+            stableSessionProfileId(source), taskLineageId(source), source.taskUpdatedAtMs,
+            nowMs, taskAssignments(), ownerPausedFailover,
+        )
+    }
 
     /** Local task lineage stays stable across explicit handoffs and state edits. */
     fun taskLineageId(session: TerminalSession): String? =

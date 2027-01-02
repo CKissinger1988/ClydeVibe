@@ -16,6 +16,7 @@ class OwnershipFailoverGuardTest {
             hasCompetingClaims = false,
             ownerPausedFailover = false,
             legacyConflictUnresolved = false,
+            sourceProfileId = "source-1",
         )
         val result = OwnershipFailoverGuard.check(state)
         assertFalse(result.failoverAllowed)
@@ -31,6 +32,7 @@ class OwnershipFailoverGuardTest {
             hasCompetingClaims = true,
             ownerPausedFailover = false,
             legacyConflictUnresolved = false,
+            sourceProfileId = "source-1",
         )
         val result = OwnershipFailoverGuard.check(state)
         assertFalse(result.failoverAllowed)
@@ -45,6 +47,7 @@ class OwnershipFailoverGuardTest {
             hasCompetingClaims = false,
             ownerPausedFailover = true,
             legacyConflictUnresolved = false,
+            sourceProfileId = "source-1",
         )
         val result = OwnershipFailoverGuard.check(state)
         assertFalse(result.failoverAllowed)
@@ -59,6 +62,7 @@ class OwnershipFailoverGuardTest {
             hasCompetingClaims = false,
             ownerPausedFailover = false,
             legacyConflictUnresolved = true,
+            sourceProfileId = "source-1",
         )
         val result = OwnershipFailoverGuard.check(state)
         assertFalse(result.failoverAllowed)
@@ -73,6 +77,7 @@ class OwnershipFailoverGuardTest {
             hasCompetingClaims = false,
             ownerPausedFailover = false,
             legacyConflictUnresolved = false,
+            sourceProfileId = "source-1",
         )
         val result = OwnershipFailoverGuard.check(state)
         assertTrue(result.failoverAllowed)
@@ -107,7 +112,7 @@ class OwnershipFailoverGuardTest {
         assertFalse(OwnershipFailoverGuard.isValidLineageId("lineage with spaces"))
     }
     @Test fun missingClaimTimeCannotAuthorizeFailover() {
-        val state = OwnershipFailoverGuard.OwnershipState("lineage", true, null, false, false, false)
+        val state = OwnershipFailoverGuard.OwnershipState("lineage", true, null, false, false, false, "source-1")
         assertFalse(OwnershipFailoverGuard.check(state).failoverAllowed)
         assertFalse(OwnershipFailoverGuard.check(state.copy(claimAtMs = 0L)).failoverAllowed)
     }

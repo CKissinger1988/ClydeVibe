@@ -134,4 +134,27 @@ class WorkspaceStatePreflightTest {
         assertFalse(WorkspaceStatePreflight.evaluate(identity.copy(capturedAtMs = now + 1), null, 1, 0L, now).readyForResume)
         assertFalse(WorkspaceStatePreflight.evaluate(identity.copy(headCommit = null), null, 1, 0L, now).readyForResume)
     }
+
+    @Test fun actualSnapshotNeedsFreshBaselineAndCheckpointAndExactFingerprints() {
+        val baseline = HandoffGitSnapshot("a".repeat(64), "b".repeat(40), 2,
+            "c".repeat(64), "d".repeat(64), "e".repeat(64))
+        val first = WorkspaceStatePreflight.ObservedSnapshot(baseline, 1_000L)
+        val current = first.copy(capturedAtMs = 2_000L)
+        fun evaluate(candidate: WorkspaceStatePreflight.ObservedSnapshot? = current,
+                     retained: WorkspaceStatePreflight.ObservedSnapshot? = first,
+                     saved: Long? = 1_000L, sessions: Int = 1, now: Long = 3_000L) =
+            WorkspaceStatePreflight.evaluateObserved(candidate, retained, sessions, saved, now)
+        assertTrue(evaluate().readyForResume)
+        assertFalse(evaluate(retained = null).readyForResume)
+        assertFalse(evaluate(candidate = null).readyForResume)
+        assertFalse(evaluate(saved = null).readyForResume)
+        assertFalse(evaluate(saved = 3_001L).readyForResume)
+        assertFalse(evaluate(sessions = 0).readyForResume)
+        assertFalse(evaluate(now = 301_001L).readyForResume)
+        assertFalse(evaluate(candidate = current.copy(capturedAtMs = 3_001L)).readyForResume)
+        val changed = evaluate(candidate = current.copy(snapshot = baseline.copy(tracked = "f".repeat(64))))
+        assertFalse(changed.readyForResume)
+        assertTrue(changed.workspaceChanged)
+        assertFalse(evaluate(candidate = current.copy(snapshot = baseline.copy(repository = "f".repeat(64)))).readyForResume)
+    }
 }

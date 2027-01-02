@@ -4830,12 +4830,27 @@ jobs:
                             return@initial
                         }
                         val activeOwners = service?.activeTaskOwners(lineageId).orEmpty()
+                        val ownershipEvidence = service?.ownershipFailoverState(source,
+                            handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false))
+                        val ownershipCheck = ownershipEvidence?.let(OwnershipFailoverGuard::check)
+                        val ownershipText = when {
+                            ownershipCheck?.failoverAllowed == true -> "Single current tracked source claim observed. Does not prove CLI work has stopped."
+                            ownershipEvidence?.hasCompetingClaims == true -> "Competing tracked claims require review."
+                            ownershipEvidence?.ownerPausedFailover == true -> "Owner paused failover."
+                            ownershipEvidence?.legacyConflictUnresolved == true -> "An unavailable in-progress claim requires review."
+                            else -> "No verified active source claim; automatic continuation is not ready."
+                        }
                         fun activeWorkspaceSessions() = service?.sessions.orEmpty()
                             .filter { it.workspaceName == workspace && it.isRunning && !it.userClosed }
                             .map { it.id }.toSet()
                         val activeWorkspace = activeWorkspaceSessions()
-                        val previousSnapshot = ProviderFailoverState.checkpointForTask(
-                            handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), taskId)?.snapshot
+                        val previousRecord = ProviderFailoverState.checkpointForTask(
+                            handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), taskId)
+                        val previousSnapshot = previousRecord?.snapshot
+                        val workspaceEvidence = WorkspaceStatePreflight.evaluateObserved(
+                            snapshot?.let { WorkspaceStatePreflight.ObservedSnapshot(it, previewNowMs) },
+                            previousRecord?.let { record -> record.snapshot?.let { WorkspaceStatePreflight.ObservedSnapshot(it, record.savedAtMs) } },
+                            activeWorkspace.size, checkpoint.savedAtMs, System.currentTimeMillis())
                         // Persist redacted checkpoint for this task so review survives interruption.
                         saveHandoffCheckpoint(lineageId, source.kind, checkpoint,
                             ProviderFailoverState.decodeAttempted(handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId), snapshot)
@@ -4848,6 +4863,7 @@ jobs:
                             .setMessage("$previewText\n\nGit preflight (configured directory):\n" +
                                 (snapshot?.describe() ?: "Unavailable; no Git state verified. Proceed only after your own review.") +
                                 (if (previousSnapshot != null && previousSnapshot != snapshot) "\nChanged or unavailable since the retained checkpoint." else "") +
+                                "\nResume readiness (advisory): ${workspaceEvidence.reason}\nOwnership: $ownershipText" +
                                 "\nActive tracked owners: ${activeOwners.size}; running sessions in workspace: ${activeWorkspace.size}. Verify stopped work before continuing." +
                                 "\nUntracked contents, submodule internals and native CLI commands are not attested.\n\nThe original session stays unchanged. The new task will be marked Needs review, with this redacted checkpoint available privately. No prompt or command is sent automatically.")
                             .setNegativeButton("Edit", null)
@@ -7149,7 +7165,7 @@ jobs:
                     val now = System.currentTimeMillis()
                     val guard = OwnershipFailoverGuard.check(OwnershipFailoverGuard.OwnershipState(
                         "simulation", claimed.isChecked, now.takeIf { claimed.isChecked },
-                        competing.isChecked, paused.isChecked, false))
+                        competing.isChecked, paused.isChecked, false, "synthetic-source"))
                     val retry = OptInRetryPolicy.evaluate(OptInRetryPolicy.RetryConfig(enabled = retryEnabled.isChecked),
                         result.failure, attempts.selectedItemPosition + 1,
                         if (cooling.isChecked) now else 0L, now)

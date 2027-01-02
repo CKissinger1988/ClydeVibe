@@ -1488,6 +1488,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }
 
             override fun onFinished(exitCode: Int?, error: String?) {
+                if (action == "instrument" && actionEpoch == deviceActionEpoch && arguments.size == 2) {
+                    WorkflowReviewTrigger.instrumentationEvent(output.toString(), exitCode, error)?.let { outcome ->
+                        recordWorkflowTaskEvent("instrumentation", outcome, null, standalone = true)
+                    }
+                }
                 if (!error.isNullOrBlank()) output.append("\n").append(error)
                 val captured = when (action) {
                     "smoke" -> captureSmoke?.let {

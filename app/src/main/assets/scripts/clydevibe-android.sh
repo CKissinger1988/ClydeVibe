@@ -681,8 +681,9 @@ device_bridge() {
       bytes="$(wc -c < "$tmp/raw")"
       outcome=UNCONFIRMED
       count=0
-      if [ "$adb_exit" -eq 0 ] && [ "$bytes" -le 1048576 ] &&
-          [ "$(selected_device "$approved" 2>/dev/null || true)" = "$approved" ]; then
+      target_check=UNAVAILABLE
+      [ "$(selected_device "$approved" 2>/dev/null || true)" = "$approved" ] && target_check=CONFIRMED
+      if [ "$adb_exit" -eq 0 ] && [ "$bytes" -le 1048576 ] && [ "$target_check" = CONFIRMED ]; then
         parsed="$(tr -d '\r' < "$tmp/raw" | awk '
           /^INSTRUMENTATION_FAILED|^INSTRUMENTATION_ABORTED|^FAILURES!!!|^INSTRUMENTATION_RESULT: shortMsg=/ { failed=1 }
           /^INSTRUMENTATION_STATUS_CODE: -[12]$/ { failed=1 }
@@ -705,13 +706,13 @@ device_bridge() {
       report="$directory/${stamp}_${safe_serial}_instrument.txt"
       # Fixed fields only. No raw runner output, stack traces or logcat is retained.
       (set -C; {
-        printf 'Format: CV_INSTRUMENT_1\nTimestamp: %s\nSerial: %s\nComponent: %s\n' "$stamp" "$approved" "$component"
-        printf 'Outcome: %s\nReported tests: %s\nADB exit: %s\n' "$outcome" "$count" "$adb_exit"
+        printf 'Format: CV_INSTRUMENT_2\nTimestamp: %s\nSerial: %s\nComponent: %s\n' "$stamp" "$approved" "$component"
+        printf 'Outcome: %s\nReported tests: %s\nADB exit: %s\nTarget check: %s\n' "$outcome" "$count" "$adb_exit" "$target_check"
       } > "$report") || { echo "Could not save instrumentation report." >&2; return 4; }
       digest="$(sha256sum < "$report")"; digest="${digest%% *}"
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$stamp" "$approved" "$component" "$outcome" "$count" "${report##*/}" "$digest" >> "$directory/instrument-history.tsv" ||
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$stamp" "$approved" "$component" "$outcome" "$count" "$target_check" "${report##*/}" "$digest" >> "$directory/instrument-history.tsv" ||
         { echo "Report saved but history could not be updated." >&2; return 4; }
-      printf 'Instrumentation outcome: %s\nInstrumentation reported tests: %s\nInstrumentation report: %s\nInstrumentation report SHA-256: %s\n' "$outcome" "$count" "$report" "$digest"
+      printf 'Instrumentation outcome: %s\nInstrumentation reported tests: %s\nInstrumentation target check: %s\nInstrumentation report: %s\nInstrumentation report SHA-256: %s\n' "$outcome" "$count" "$target_check" "$report" "$digest"
       [ "$outcome" = PASSED ]
       ;;
     install-reviewed) device_install_reviewed "$@" ;;
@@ -809,8 +810,14 @@ device_bridge() {
           NF==7 && $1 ~ /^[0-9-]+$/ && $2 ~ /^[A-Za-z0-9._:-]+$/ &&
           $3 ~ /^[A-Za-z][A-Za-z0-9_.]*\/[A-Za-z._][A-Za-z0-9._]*$/ &&
           $4 ~ /^(PASSED|FAILED|UNCONFIRMED)$/ && $5 ~ /^[0-9]+$/ &&
-          $6 ~ /^[A-Za-z0-9._-]+_instrument[.]txt$/ && length($7)==64 && $7 ~ /^[a-f0-9]+$/ { print }
-        ' | while IFS="$tab" read -r stamp serial component outcome count name digest; do
+          $6 ~ /^[A-Za-z0-9._-]+_instrument[.]txt$/ && length($7)==64 && $7 ~ /^[a-f0-9]+$/ {
+            print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 "\tUNKNOWN\t" $6 "\t" $7
+          }
+          NF==8 && $1 ~ /^[0-9-]+$/ && $2 ~ /^[A-Za-z0-9._:-]+$/ &&
+          $3 ~ /^[A-Za-z][A-Za-z0-9_.]*\/[A-Za-z._][A-Za-z0-9._]*$/ &&
+          $4 ~ /^(PASSED|FAILED|UNCONFIRMED)$/ && $5 ~ /^[0-9]+$/ &&
+          $6 ~ /^(CONFIRMED|UNAVAILABLE)$/ && $7 ~ /^[A-Za-z0-9._-]+_instrument[.]txt$/ && length($8)==64 && $8 ~ /^[a-f0-9]+$/ { print }
+        ' | while IFS="$tab" read -r stamp serial component outcome count target_check name digest; do
           report="$directory/$name"
           [ ! -L "$report" ] && [ -f "$report" ] || continue
           size="$(wc -c < "$report")"
@@ -819,9 +826,18 @@ device_bridge() {
           [ "$actual" = "$digest" ] || continue
           adb_exit="$(sed -n 's/^ADB exit: \([0-9][0-9]*\)$/\1/p' "$report")"
           case "$adb_exit" in ''|*[!0-9]*) continue ;; esac
-          expected="$(printf 'Format: CV_INSTRUMENT_1\nTimestamp: %s\nSerial: %s\nComponent: %s\nOutcome: %s\nReported tests: %s\nADB exit: %s\n' "$stamp" "$serial" "$component" "$outcome" "$count" "$adb_exit" | sha256sum)"
+          format="$(sed -n '1s/^Format: \(CV_INSTRUMENT_[12]\)$/\1/p' "$report")"
+          if [ "$format" = CV_INSTRUMENT_1 ] && [ "$target_check" = UNKNOWN ]; then
+            expected="$(printf 'Format: CV_INSTRUMENT_1\nTimestamp: %s\nSerial: %s\nComponent: %s\nOutcome: %s\nReported tests: %s\nADB exit: %s\n' "$stamp" "$serial" "$component" "$outcome" "$count" "$adb_exit" | sha256sum)"
+          elif [ "$format" = CV_INSTRUMENT_2 ]; then
+            report_target="$(sed -n 's/^Target check: \(CONFIRMED\|UNAVAILABLE\)$/\1/p' "$report")"
+            [ "$report_target" = "$target_check" ] || continue
+            expected="$(printf 'Format: CV_INSTRUMENT_2\nTimestamp: %s\nSerial: %s\nComponent: %s\nOutcome: %s\nReported tests: %s\nADB exit: %s\nTarget check: %s\n' "$stamp" "$serial" "$component" "$outcome" "$count" "$adb_exit" "$target_check" | sha256sum)"
+          else
+            continue
+          fi
           [ "${expected%% *}" = "$digest" ] || continue
-          printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$stamp" "$serial" "$component" "$outcome" "$count" "$name" "$digest"
+          printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$stamp" "$serial" "$component" "$outcome" "$count" "$name" "$digest" "$target_check"
         done
       else echo "No instrumentation reports for this project."; fi
       ;;
