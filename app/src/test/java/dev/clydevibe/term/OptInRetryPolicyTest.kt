@@ -165,4 +165,12 @@ class OptInRetryPolicyTest {
             assertTrue(e.message!!.contains("maxAttempts"))
         }
     }
+    @Test fun cooldownIsAnEpochTimestampAndRollbackCannotAuthorizeRetry() {
+        val config = OptInRetryPolicy.RetryConfig(enabled = true, minCooldownMs = 1_000L, maxCooldownMs = 5_000L)
+        val now = 1_800_000_000_000L
+        val quota = ProviderFailoverPolicy.FailureClass.QUOTA
+        assertEquals(now + 2_000L, OptInRetryPolicy.evaluate(config, quota, 1, 0L, now).nextRetryAtMs)
+        assertFalse(OptInRetryPolicy.evaluate(config, quota, 1, now + 1, now).retryAllowed)
+        assertFalse(OptInRetryPolicy.evaluate(config, quota, 1, 0L, Long.MAX_VALUE).retryAllowed)
+    }
 }

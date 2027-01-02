@@ -40,6 +40,27 @@ class ToolchainCheckTest(unittest.TestCase):
             self.assertNotIn("llama-server", all_result.stdout)
             self.assertNotEqual(self.check(directory, "go", "extra").returncode, 0)
 
+    def test_failed_lazygit_metadata_download_cleans_temporary_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            bin_dir = root / "bin"
+            temp_dir = root / "tmp"
+            bin_dir.mkdir()
+            temp_dir.mkdir()
+            for command in ("uname", "mktemp", "rm"):
+                (bin_dir / command).symlink_to(pathlib.Path("/usr/bin") / command)
+            curl = bin_dir / "curl"
+            curl.write_text("#!/bin/sh\nexit 22\n")
+            curl.chmod(0o755)
+            result = subprocess.run(
+                ["/bin/sh", str(SCRIPT), "install", "lazygit"],
+                env={**os.environ, "PATH": str(bin_dir), "TMPDIR": str(temp_dir)},
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(list(temp_dir.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

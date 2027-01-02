@@ -47,7 +47,7 @@ class WorkspaceStatePreflightTest {
             identity,
             null,
             2,
-            10000L - 360000L,
+            360000L,
             10000L
         )
         assertFalse(result.readyForResume)
@@ -125,5 +125,13 @@ class WorkspaceStatePreflightTest {
     @Test fun isStale_freshIdentity() {
         val identity = WorkspaceStatePreflight.captureIdentity("abc123", 3, 1, 2, 10000L)
         assertFalse(WorkspaceStatePreflight.isStale(identity, 11000L))
+    }
+    @Test fun checkpointAgeIsDurationAndStaleOrUnknownWorkspaceRequiresReview() {
+        val now = 1_800_000_000_000L
+        val identity = WorkspaceStatePreflight.captureIdentity("abc123", 0, 0, 0, now)
+        assertTrue(WorkspaceStatePreflight.evaluate(identity, null, 1, 5_000L, now).readyForResume)
+        assertFalse(WorkspaceStatePreflight.evaluate(identity, null, 1, 300_001L, now).readyForResume)
+        assertFalse(WorkspaceStatePreflight.evaluate(identity.copy(capturedAtMs = now + 1), null, 1, 0L, now).readyForResume)
+        assertFalse(WorkspaceStatePreflight.evaluate(identity.copy(headCommit = null), null, 1, 0L, now).readyForResume)
     }
 }

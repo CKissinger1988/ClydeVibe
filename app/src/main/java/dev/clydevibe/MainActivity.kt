@@ -99,8 +99,11 @@ import dev.clydevibe.term.HandoffRehearsalPolicy
 import dev.clydevibe.term.HandoffRehearsalReview
 import dev.clydevibe.term.CheckpointCommittedTree
 import dev.clydevibe.term.CheckpointRecoveryDrill
+import dev.clydevibe.term.LiveQuotaSignalDetector
+import dev.clydevibe.term.OptInRetryPolicy
+import dev.clydevibe.term.OwnershipFailoverGuard
+import dev.clydevibe.term.WorkspaceStatePreflight
 import dev.clydevibe.term.WorkspaceUxPolicy
-import dev.clydevibe.term.ProgressiveDisclosure
 import dev.clydevibe.term.TaskTimeSummary
 import dev.clydevibe.term.TaskIntake
 import dev.clydevibe.term.TaskReadiness
@@ -1733,67 +1736,6 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             action("Refresh Git status", "Refresh branch and staged/modified file counts.") { runGitOperation("status") }
             action("Run Linux health check", "Check Ubuntu, CLI tools, and available storage.") { runEnvironmentHealthCheck() }
             action("Linux environment settings", "Open Linux setup and toolchain settings.") { showSettingsDialog() }
-
-            addView(TextView(this@MainActivity).apply {
-                text = "Advanced workspace capabilities · revealed from Work destination"
-                textSize = 12f
-                setTextColor(0xFF91A2B5.toInt())
-                setPadding(0, (8 * dp).toInt(), 0, (8 * dp).toInt())
-            })
-            val scheduleResult = ProgressiveDisclosure.check(
-                WorkspaceUxPolicy.AdvancedCapability.SCHEDULES,
-                WorkspaceUxPolicy.Destination.WORK,
-                ownerEnabled = false
-            )
-            if (!scheduleResult.revealed) {
-                addView(TextView(this@MainActivity).apply {
-                    text = "Work windows and deadlines · hidden (owner enablement required from Work destination)"
-                    textSize = 13f
-                    setTextColor(0xFF91A1B3.toInt())
-                    minHeight = (40 * dp).toInt()
-                    gravity = Gravity.CENTER_VERTICAL
-                    isEnabled = false
-                    tooltipText = scheduleResult.reason ?: ""
-                })
-            } else {
-                action("Configure work windows", "Set inclusive start / exclusive end times for queued tasks.") { showTaskInbox() }
-            }
-            val budgetResult = ProgressiveDisclosure.check(
-                WorkspaceUxPolicy.AdvancedCapability.CHANGE_BUDGETS,
-                WorkspaceUxPolicy.Destination.WORK,
-                ownerEnabled = false
-            )
-            if (!budgetResult.revealed) {
-                addView(TextView(this@MainActivity).apply {
-                    text = "Git change budget · hidden (owner enablement required from Work destination)"
-                    textSize = 13f
-                    setTextColor(0xFF91A1B3.toInt())
-                    minHeight = (40 * dp).toInt()
-                    gravity = Gravity.CENTER_VERTICAL
-                    isEnabled = false
-                    tooltipText = budgetResult.reason ?: ""
-                })
-            } else {
-                action("Configure change budget", "Set per-project path, line and protected-path limits.") { showAgentBudgets() }
-            }
-            val graphResult = ProgressiveDisclosure.check(
-                WorkspaceUxPolicy.AdvancedCapability.DEPENDENCY_GRAPHS,
-                WorkspaceUxPolicy.Destination.WORK,
-                ownerEnabled = false
-            )
-            if (!graphResult.revealed) {
-                addView(TextView(this@MainActivity).apply {
-                    text = "Task dependency graph · hidden (owner enablement required from Work destination)"
-                    textSize = 13f
-                    setTextColor(0xFF91A1B3.toInt())
-                    minHeight = (40 * dp).toInt()
-                    gravity = Gravity.CENTER_VERTICAL
-                    isEnabled = false
-                    tooltipText = graphResult.reason ?: ""
-                })
-            } else {
-                action("Explore dependency graph", "View task prerequisites and blockers.") { showTaskInbox() }
-            }
         }
         val explorerContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1864,54 +1806,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             "Manage installed plugins and extensions from workspace settings.",
             "Open extension settings",
         ) { showSettingsDialog() }
-        val agentsContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), 0)
-            addView(TextView(this@MainActivity).apply {
-                text = "AI agents"
-                textSize = 15f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(0xFFE3EAF2.toInt())
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "Progressive disclosure: advanced capabilities are revealed only from the Agents destination and require owner enablement."
-                textSize = 12f
-                setTextColor(0xFF91A2B5.toInt())
-                setPadding(0, (8 * dp).toInt(), 0, (16 * dp).toInt())
-            })
-            fun action(label: String, description: String, callback: () -> Unit) {
-                addView(TextView(this@MainActivity).apply {
-                    text = label
-                    textSize = 13f
-                    setTextColor(0xFF8BD5FF.toInt())
-                    minHeight = (40 * dp).toInt()
-                    gravity = Gravity.CENTER_VERTICAL
-                    isClickable = true
-                    isFocusable = true
-                    tooltipText = description
-                    setOnClickListener { callback() }
-                })
-            }
-            val failoverResult = ProgressiveDisclosure.check(
-                WorkspaceUxPolicy.AdvancedCapability.FAILOVER_RULES,
-                WorkspaceUxPolicy.Destination.AGENTS,
-                ownerEnabled = false
-            )
-            if (!failoverResult.revealed) {
-                addView(TextView(this@MainActivity).apply {
-                    text = "Failover rules · hidden (owner enablement required from Agents destination)"
-                    textSize = 13f
-                    setTextColor(0xFF91A1B3.toInt())
-                    minHeight = (40 * dp).toInt()
-                    gravity = Gravity.CENTER_VERTICAL
-                    isEnabled = false
-                    tooltipText = failoverResult.reason ?: ""
-                })
-            } else {
-                action("Configure failover rules", "Review provider failover order and cooldown policy.") { showFailoverSimulation() }
-            }
-            action("Manage agent profiles", "Open provider setup and profile settings.") { showSettingsDialog() }
-        }
+        val agentsContent = sectionContent(
+            "AI agents",
+            "Choose a shell or coding agent and manage persistent profiles.",
+            "Manage agent profiles",
+        ) { showSettingsDialog() }
 
         gitSidebar.configure(desktopLayout = true, embeddedInRail = true)
         gitSidebar.onRefresh = { runGitOperation("status") }
@@ -3296,8 +3195,8 @@ jobs:
                 }
                 52 -> showWorkspaceHelp()
                 53 -> showTaskInbox()
-                54 -> showTaskBoard()
-                55 -> showAgentOperationsCenter()
+                54 -> showAgentOperationsCenter()
+                55 -> showAgentActivityTimeline()
                 37 -> showKeyboardShortcuts()
                 36 -> showSettingsDialog()
                 1 -> activeTerminalView().pasteFromClipboard()
@@ -3344,6 +3243,10 @@ jobs:
             content.addView(row, lp)
         }
 
+        section("Workspace destinations")
+        action(WorkspaceUxPolicy.Destination.WORK.label, "Open queued tasks, prerequisites and artifacts.", 53)
+        action(WorkspaceUxPolicy.Destination.AGENTS.label, "Manage providers, sessions and handoffs.", 54)
+        action(WorkspaceUxPolicy.Destination.ACTIVITY.label, "Review the agent activity timeline.", 55)
         section("Workspace", "Projects, desktop and remote connections")
         action("Project IDE", "Browse projects and preview files.", 38)
         action("LXQt desktop", "Open the optional desktop in its own window.", 39)
@@ -3384,10 +3287,6 @@ jobs:
         action("Copy diagnostics", "Copy device and runtime details.", 35)
         action("Settings", "Open appearance, Linux, agent and device settings.", 36)
         action("Workspace help", "Find the next workspace action or restore dismissed guidance.", 52)
-        section("Workspace destinations", "Progressive navigation across Work, Agents and Activity")
-        action("Work — projects and tasks", "Open task inbox, preparation, acceptance and artifacts.", 53)
-        action("Agents — providers and sessions", "Open provider status, task board and handoffs.", 54)
-        action("Activity — handoffs, results, history", "Open journal, checkpoints and recovery timeline.", 55)
         action("About ClydeVibe", "View version and open-source runtime information.", 9)
         scroll.addView(content)
         dialog.show()
@@ -4802,7 +4701,8 @@ jobs:
         }
         val suggestion = AutoFailoverPolicy.suggestFromObservedFailure(
             handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false), source.kind, targets,
-            source.recentFailureSignalForReview()?.failure)
+            LiveQuotaSignalDetector.evaluate(now, LiveQuotaSignalDetector.fromRecent(
+                source.recentFailureSignalForReview(), source.kind)).signal?.failureClass)
         AlertDialog.Builder(this)
             .setTitle(if (suggestion.eligible) "Quota limit suggested · review alternate" else "Review task with another agent")
             .setItems(targets.map {
@@ -7138,6 +7038,11 @@ jobs:
         val paused = check("Simulate workspace pause", handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false))
         val attempted = check("Simulate first destination already attempted")
         val cooling = check("Simulate next eligible destination cooling down")
+        val retryEnabled = check("Simulate owner-enabled retry")
+        val claimed = check("Simulate valid tracked owner claim")
+        val competing = check("Simulate competing claims")
+        val workspaceVerified = check("Simulate fresh, known Git identity")
+        val attempts = picker("Simulated previous attempts", listOf("1", "2", "3"))
         val output = TextView(this).apply { setPadding(0, (12 * dp).toInt(), 0, (8 * dp).toInt()) }
         panel.addView(Button(this).apply {
             text = "Simulate"
@@ -7151,7 +7056,23 @@ jobs:
                     result.tried?.let { appendLine("Simulated attempted: ${it.displayName}") }
                     result.cooling?.let { appendLine("Simulated cooldown: ${it.displayName}") }
                     appendLine("Suggested destination: ${result.candidate?.displayName ?: "None"}")
-                    append(result.explanation)
+                    appendLine(result.explanation)
+                    val now = System.currentTimeMillis()
+                    val guard = OwnershipFailoverGuard.check(OwnershipFailoverGuard.OwnershipState(
+                        "simulation", claimed.isChecked, now.takeIf { claimed.isChecked },
+                        competing.isChecked, paused.isChecked, false))
+                    val retry = OptInRetryPolicy.evaluate(OptInRetryPolicy.RetryConfig(enabled = retryEnabled.isChecked),
+                        result.failure, attempts.selectedItemPosition + 1,
+                        if (cooling.isChecked) now else 0L, now)
+                    val preflight = WorkspaceStatePreflight.evaluate(
+                        WorkspaceStatePreflight.captureIdentity(if (workspaceVerified.isChecked) "synthetic" else null,
+                            0, 0, 0, now), null, 1, 0L, now)
+                    appendLine("\nSimulated retry checks:")
+                    appendLine(guard.reason)
+                    appendLine(preflight.reason)
+                    appendLine(retry.reason)
+                    val eligible = retry.retryAllowed && guard.failoverAllowed && preflight.readyForResume && result.candidate != null
+                    append(if (eligible) "Synthetic checks passed; no action will execute." else "Synthetic checks block a retry.")
                 }
             }
         })

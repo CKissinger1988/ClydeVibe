@@ -17,6 +17,7 @@ internal object SourceSessionEvidence {
    * @param description     bounded advisory description (<= 256 chars)
    */
   data class Slice(
+    val taskRevisionId: String,
     val sourceSessionId: String,
     val capturedAtMs: Long,
     val signalType: SignalType,
@@ -24,6 +25,7 @@ internal object SourceSessionEvidence {
     val description: String?,
   ) {
     init {
+      require(taskRevisionId.isNotBlank()) { "taskRevisionId must not be blank" }
       require(sourceSessionId.isNotBlank()) { "sourceSessionId must not be blank" }
       require(capturedAtMs > 0L) { "capturedAtMs must be positive" }
       require(description == null || description.length <= 256) {
@@ -47,6 +49,8 @@ internal object SourceSessionEvidence {
    * @param conclusion    advisory conclusion string
    */
   data class Evaluation(
+    val hasEvidence: Boolean,
+    val latestSlice: Slice?,
     val evidenceAgeMs: Long?,
     val conclusion: String,
   ) {
@@ -59,11 +63,13 @@ internal object SourceSessionEvidence {
 
   /** Record an evidence slice from a source session. */
   fun recordSlice(
+    taskRevisionId: String,
     sourceSessionId: String,
     signalType: SignalType,
+    capturedAtMs: Long = System.currentTimeMillis(),
     description: String? = null,
   ): Slice {
-    return Slice(sourceSessionId, System.currentTimeMillis(), signalType, description)
+    return Slice(taskRevisionId, sourceSessionId, capturedAtMs, signalType, description)
   }
 
   /** Evaluate accumulated source session evidence for a task.
@@ -78,7 +84,7 @@ internal object SourceSessionEvidence {
     require(nowMs > 0L) { "nowMs must be positive" }
 
     val validSlices = slices.filter {
-      it.sourceSessionId == taskRevisionId && nowMs >= it.capturedAtMs && nowMs - it.capturedAtMs <= MAX_AGE_MS
+      it.taskRevisionId == taskRevisionId && nowMs >= it.capturedAtMs && nowMs - it.capturedAtMs <= MAX_AGE_MS
     }
 
     val newest = validSlices.maxByOrNull { it.capturedAtMs }
@@ -94,7 +100,7 @@ internal object SourceSessionEvidence {
 
     val evidenceAgeMs = newest?.let { nowMs - newest.capturedAtMs }
 
-    return Evaluation(evidenceAgeMs, conclusion)
+    return Evaluation(hasEvidence, newest, evidenceAgeMs, conclusion)
   }
 
   /** Check whether an evidence slice is stale (older than 10 minutes). */

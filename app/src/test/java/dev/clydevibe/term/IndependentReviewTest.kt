@@ -1,104 +1,52 @@
 package dev.clydevibe.term
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
+import dev.clydevibe.env.SessionKind
+import org.junit.Assert.*
 import org.junit.Test
 
 class IndependentReviewTest {
-
-    @Test fun requestReview_createsValidResult() {
-        val ownershipState = OwnershipFailoverGuard.OwnershipState(
-            lineageId = "lineage-1",
-            ownerClaimed = true,
-            claimAtMs = 1000L,
-            hasCompetingClaims = false,
-            ownerPausedFailover = false,
-            legacyConflictUnresolved = false,
-        )
-        val now = 10000L
-        val result = IndependentReview.requestReview(
-            "rev-001",
-            "Provider exit and checkpoint evidence reviewed",
-            ownershipState,
-            now,
-        )
-        assertEquals("rev-001", result.taskRevisionId)
-        assertEquals(now, result.reviewRequestedAtMs)
-        assertTrue(result.evidenceSummary.contains("reviewed"))
-        assertTrue(result.requiresOwnerConfirmation)
+    @Test fun requiresDistinctProvidersAndBoundEvidence() {
+        val record = IndependentReview.Record(SessionKind.CODEX, SessionKind.CLAUDE, "a".repeat(64),
+            IndependentReview.Verdict.CONCERNS, "Check boundary", "Author missed boundary", 200)
+        assertTrue(IndependentReview.valid(record))
+        assertEquals(record, IndependentReview.decode(IndependentReview.encode(record)))
+        assertFalse(IndependentReview.valid(record.copy(reviewer = SessionKind.CODEX)))
+        val task = TaskInbox.create("Review change", TaskInbox.Priority.NORMAL, 100)!!
+        assertNull(TaskInbox.addIndependentReview(task, record))
     }
-
-    @Test fun requestReview_invalidInputs_rejected() {
-        try {
-            IndependentReview.requestReview("", "summary", OwnershipFailoverGuard.OwnershipState(
-                lineageId = "x", ownerClaimed = true, claimAtMs = 1L,
-                hasCompetingClaims = false, ownerPausedFailover = false, legacyConflictUnresolved = false,
-            ), 1000L)
-            assertFalse(true) // should have thrown
-        } catch (e: IllegalArgumentException) {
-            assertTrue(e.message!!.contains("taskRevisionId"))
-        }
+    @Test fun removalRequiresExactRecord() {
+        val task = TaskInbox.create("Review change", TaskInbox.Priority.NORMAL, 100)!!
+        val criterion = TaskInbox.addCriterion(task, "Check result", 101)!!
+        val evidence = TaskAcceptance.Evidence("b".repeat(64), "00000000-0000-0000-0000-000000000001",
+            "test", 102, 10, "success", 0, "a".repeat(64))
+        val linked = TaskInbox.linkEvidence(criterion, criterion.criteria.single().id, evidence, 103)!!
+        val record = IndependentReview.Record(SessionKind.CODEX, SessionKind.CLAUDE, evidence.digest,
+            IndependentReview.Verdict.AGREES, "Checked result", "Matches summary", 104)
+        val reviewed = TaskInbox.addIndependentReview(linked, record)!!
+        assertNull(TaskInbox.removeIndependentReview(reviewed, record.copy(at = 105), 106))
+        val removed = TaskInbox.removeIndependentReview(reviewed, record, 106)!!
+        assertTrue(removed.independentReviews.isEmpty())
+        assertEquals(linked.criteria, removed.criteria)
     }
-
-    @Test fun decideFromGuard_pauseWhenBlocked() {
-        val guardCheck = OwnershipFailoverGuard.check(
-            OwnershipFailoverGuard.OwnershipState(
-                lineageId = "lineage-1", ownerClaimed = false,
-                claimAtMs = null, hasCompetingClaims = false,
-                ownerPausedFailover = false, legacyConflictUnresolved = false,
-            )
-        )
-        val decision = IndependentReview.decideFromGuard(guardCheck, null, 10000L)
-        assertEquals(IndependentReview.ReviewDecision.PAUSE, decision)
+    @Test fun artifactReviewIsBoundAndRemovedWithReceipt() {
+        val task = TaskInbox.create("Review patch", TaskInbox.Priority.NORMAL, 100)!!
+        val receipt = TaskArtifactReceipt.Receipt(TaskArtifactReceipt.Kind.PATCH, "session 1", "a".repeat(64), 12, 101)
+        val linked = TaskInbox.addArtifact(task, receipt)!!
+        val review = IndependentReview.Record(SessionKind.CODEX, SessionKind.CLAUDE, receipt.digest,
+            IndependentReview.Verdict.AGREES, "Checked patch", "Matches summary", 102)
+        val reviewed = TaskInbox.addIndependentReview(linked, review)!!
+        assertEquals(reviewed, TaskInbox.decode(TaskInbox.encode(listOf(reviewed)))!!.single())
+        val removed = TaskInbox.removeArtifact(reviewed, receipt, 103)!!
+        assertTrue(removed.independentReviews.isEmpty())
+        assertNull(TaskInbox.addIndependentReview(task, review))
     }
-
-    @Test fun decideFromGuard_reviewWhenOwnerRequired() {
-        val guardCheck = OwnershipFailoverGuard.check(
-            OwnershipFailoverGuard.OwnershipState(
-                lineageId = "lineage-1", ownerClaimed = true, claimAtMs = 1L,
-                hasCompetingClaims = false, ownerPausedFailover = false,
-                legacyConflictUnresolved = false,
-            )
-        )
-        val decision = IndependentReview.decideFromGuard(guardCheck, null, 10000L)
-        assertEquals(IndependentReview.ReviewDecision.REVIEW, decision)
-    }
-
-    @Test fun decideFromGuard_goWhenFreshEvidence() {
-        val guardCheck = OwnershipFailoverGuard.check(
-            OwnershipFailoverGuard.OwnershipState(
-                lineageId = "lineage-1", ownerClaimed = true, claimAtMs = 1L,
-                hasCompetingClaims = false, ownerPausedFailover = false,
-                legacyConflictUnresolved = false,
-            )
-        )
-        val decision = IndependentReview.decideFromGuard(guardCheck, 30_000L, 10000L) // < 60s
-        assertEquals(IndependentReview.ReviewDecision.GO, decision)
-    }
-
-    @Test fun decideFromGuard_pauseWhenStaleEvidence() {
-        val guardCheck = OwnershipFailoverGuard.check(
-            OwnershipFailoverGuard.OwnershipState(
-                lineageId = "lineage-1", ownerClaimed = true, claimAtMs = 1L,
-                hasCompetingClaims = false, ownerPausedFailover = false,
-                legacyConflictUnresolved = false,
-            )
-        )
-        val decision = IndependentReview.decideFromGuard(guardCheck, 300_000L, 10000L) // > 60s
-        assertEquals(IndependentReview.ReviewDecision.PAUSE, decision)
-    }
-
-    @Test fun decideFromGuard_holdWhenUnknown() {
-        val guardCheck = OwnershipFailoverGuard.check(
-            OwnershipFailoverGuard.OwnershipState(
-                lineageId = "lineage-1", ownerClaimed = true, claimAtMs = 1L,
-                hasCompetingClaims = false, ownerPausedFailover = false,
-                legacyConflictUnresolved = false,
-            )
-        )
-        val decision = IndependentReview.decideFromGuard(guardCheck, null, 10000L)
-        assertEquals(IndependentReview.ReviewDecision.HOLD, decision)
+    @Test fun rejectsInvalidReviewProvenanceFields() {
+        val record = IndependentReview.Record(SessionKind.CODEX, SessionKind.CLAUDE, "a".repeat(64),
+            IndependentReview.Verdict.INCONCLUSIVE, "No verified evidence", "Owner review only", 200)
+        assertTrue(IndependentReview.valid(record))
+        assertFalse(IndependentReview.valid(record.copy(reviewer = SessionKind.SHELL)))
+        assertFalse(IndependentReview.valid(record.copy(fingerprint = "g".repeat(64))))
+        assertFalse(IndependentReview.valid(record.copy(at = 0)))
+        assertFalse(IndependentReview.valid(record.copy(findings = "")))
     }
 }

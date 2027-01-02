@@ -84,6 +84,16 @@ class TaskProgressEvidenceTest {
         assertTrue(eval.conclusion.contains("not proof"))
     }
 
+    @Test fun evaluate_recoveryFailure_isNotDescribedAsProgress() {
+        val signal = TaskProgressEvidence.recordSignal(
+            "rev-001", TaskProgressEvidence.SignalType.RECOVERY_FAILED, 9000L, null
+        )
+        val eval = TaskProgressEvidence.evaluate("rev-001", listOf(signal), 10000L)
+        assertTrue(eval.hasEvidence)
+        assertTrue(eval.conclusion.contains("Recovery failure"))
+        assertTrue(eval.conclusion.contains("not evidence of progress"))
+    }
+
     @Test fun evaluate_wrongTask_rejected() {
         val signal = TaskProgressEvidence.recordSignal(
             "rev-001", TaskProgressEvidence.SignalType.TERMINAL_ACTIVITY, 9000L, null

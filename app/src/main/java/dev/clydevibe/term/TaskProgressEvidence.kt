@@ -85,6 +85,9 @@ internal object TaskProgressEvidence {
             latest!!.signalType == SignalType.CHECKPOINT_CREATED -> "Checkpoint created for task $taskRevisionId; owner review recommended."
             latest.signalType == SignalType.PROVIDER_RESPONSE -> "Provider response observed for task $taskRevisionId; not proof of task completion."
             latest.signalType == SignalType.TERMINAL_ACTIVITY -> "Terminal activity observed for task $taskRevisionId; not proof of agent processing."
+            latest.signalType == SignalType.RECOVERY_FAILED -> "Recovery failure observed for task $taskRevisionId; this is not evidence of progress."
+            latest.signalType == SignalType.TASK_UPDATED -> "Task metadata changed for task $taskRevisionId; this is not evidence of progress."
+            latest.signalType == SignalType.WORKSPACE_MOVED -> "Workspace changed for task $taskRevisionId; this is not evidence of progress."
             else -> "Progress signal observed for task $taskRevisionId; advisory only."
         }
 

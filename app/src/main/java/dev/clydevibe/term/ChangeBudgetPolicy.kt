@@ -50,15 +50,16 @@ internal object ChangeBudgetPolicy {
     nowMs: Long,
   ): Result {
     val exceeded = mutableListOf<String>()
+    val activeLimits = limits.filter { it.isEnabled && nowMs < it.periodInstantMs }
     var budgetWithin = true
-    for (limit in limits) {
-      if (limit.isEnabled && limit.currentCount > limit.limit) {
+    for (limit in activeLimits) {
+      if (limit.currentCount > limit.limit) {
         budgetWithin = false
         exceeded.add("${limit.category}: ${limit.currentCount} > ${limit.limit}")
       }
     }
 
-    val nextResetMs = if (budgetWithin) nowMs + 24L * 60 * 60 * 1000 else null
+    val nextResetMs = activeLimits.minOfOrNull { it.periodInstantMs }
 
     return Result(
       withinBudget = budgetWithin,

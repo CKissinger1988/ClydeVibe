@@ -19,7 +19,7 @@ class LiveQuotaSignalDetectorTest {
         assertEquals(ProviderFailoverPolicy.FailureClass.QUOTA, s.failureClass)
         assertNull(s.exitCode)
         assertEquals(1000L, s.observedAtMs)
-        assertTrue(s.reason!!.contains("rate limit"))
+        assertFalse(s.reason!!.contains("rate limit"))
     }
 
     @Test fun classifyOutputLine_nonQuota() {
@@ -44,14 +44,14 @@ class LiveQuotaSignalDetectorTest {
             "usage limit exceeded", 1000L
         )!!
         val signal = LiveQuotaSignalDetector.recordExitResult(
-            SessionKind.CODEX, 429, 2000L, prior
+            SessionKind.CODEX, 1, 2000L, prior
         )
         assertNotNull(signal)
         val s = signal!!
         assertEquals(ProviderFailoverPolicy.FailureClass.QUOTA, s.failureClass)
-        assertEquals(429, s.exitCode)
+        assertEquals(1, s.exitCode)
         assertEquals(SessionKind.CODEX, s.sourceKind)
-        assertEquals(2000L, s.observedAtMs)
+        assertEquals(1000L, s.observedAtMs)
     }
 
     @Test fun recordExitResult_cleanExitClearsSignal() {
@@ -70,8 +70,9 @@ class LiveQuotaSignalDetectorTest {
         assertNull(LiveQuotaSignalDetector.recordExitResult(SessionKind.CODEX, 429, -1L, prior))
     }
 
-    @Test fun classifyExitCode_429IsQuota() {
-        assertEquals(ProviderFailoverPolicy.FailureClass.QUOTA, LiveQuotaSignalDetector.classifyExitCode(429))
+    @Test fun processExitDoesNotImplyHttpOrNetworkFailure() {
+        assertEquals(ProviderFailoverPolicy.FailureClass.UNKNOWN, LiveQuotaSignalDetector.classifyExitCode(429))
+        assertEquals(ProviderFailoverPolicy.FailureClass.UNKNOWN, LiveQuotaSignalDetector.classifyExitCode(137))
     }
 
     @Test fun evaluate_quotaSignalWithinAge() {
@@ -125,5 +126,17 @@ class LiveQuotaSignalDetectorTest {
     @Test fun isStale_freshSignal() {
         val signal = LiveQuotaSignalDetector.classifyOutputLine("quota exhausted", 1000L)!!
         assertFalse(LiveQuotaSignalDetector.isStale(signal, 2000L))
+    }
+    @Test fun staleOrDifferentProviderQuotaDoesNotCarryForward() {
+        val prior = LiveQuotaSignalDetector.fromRecent(
+            RecentProviderFailureSignals.Signal(ProviderFailoverPolicy.FailureClass.QUOTA, 1000L), SessionKind.CODEX
+        )!!
+        assertFalse(LiveQuotaSignalDetector.evaluate(400000L,
+            LiveQuotaSignalDetector.recordExitResult(SessionKind.CODEX, 1, 400000L, prior)).quotaExhausted)
+        assertFalse(LiveQuotaSignalDetector.evaluate(2000L,
+            LiveQuotaSignalDetector.recordExitResult(SessionKind.OPENCODE, 1, 2000L, prior)).quotaExhausted)
+        assertNull(LiveQuotaSignalDetector.fromRecent(
+            RecentProviderFailureSignals.Signal(ProviderFailoverPolicy.FailureClass.QUOTA, 1000L), SessionKind.SHELL))
+        assertNull(prior.reason)
     }
 }

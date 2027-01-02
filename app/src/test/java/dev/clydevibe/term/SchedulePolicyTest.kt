@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Calendar
+import java.util.TimeZone
 
 class SchedulePolicyTest {
 
@@ -29,9 +31,9 @@ class SchedulePolicyTest {
             description = "Morning work session",
             repeat = null
         )
-        val eval = SchedulePolicy.evaluateStart(window, 5000L) // past the window
+        val eval = SchedulePolicy.evaluateStart(window, 3600000L) // exclusive end of window
         assertFalse(eval.allowed)
-        assertTrue(eval.reason.contains("Outside scheduled work window"))
+        assertTrue(eval.reason.contains("outside scheduled work window"))
     }
 
     @Test fun workWindow_repeatingDaily_withinWindow_allowed() {
@@ -57,6 +59,89 @@ class SchedulePolicyTest {
         )
         val eval = SchedulePolicy.evaluateStart(window, 1000L)
         assertTrue(eval.allowed)
+    }
+
+    @Test fun dailyRepeat_returnsNextLocalOccurrenceInsteadOfFixedDayArithmetic() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val oldZone = TimeZone.getDefault()
+        TimeZone.setDefault(utc)
+        try {
+            val start = Calendar.getInstance(utc).apply {
+                clear()
+                set(2025, Calendar.JANUARY, 2, 9, 30, 0)
+            }.timeInMillis
+            val window = SchedulePolicy.WorkWindow(start, start + 60_000L, 0, null,
+                SchedulePolicy.RepeatRule.DAILY)
+            val now = Calendar.getInstance(utc).apply {
+                clear()
+                set(2025, Calendar.JANUARY, 2, 10, 0, 0)
+            }.timeInMillis
+            val expected = Calendar.getInstance(utc).apply {
+                clear()
+                set(2025, Calendar.JANUARY, 3, 9, 30, 0)
+            }.timeInMillis
+            assertEquals(expected, SchedulePolicy.evaluateStart(window, now).nextEligibleAtMs)
+        } finally {
+            TimeZone.setDefault(oldZone)
+        }
+    }
+
+    @Test fun monthlyRepeat_clampsEndOfMonthAnchorAndFindsNextOccurrence() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val oldZone = TimeZone.getDefault()
+        TimeZone.setDefault(utc)
+        try {
+            val start = Calendar.getInstance(utc).apply {
+                clear()
+                set(2025, Calendar.JANUARY, 31, 9, 0, 0)
+            }.timeInMillis
+            val window = SchedulePolicy.WorkWindow(start, start + 60_000L, 0, null,
+                SchedulePolicy.RepeatRule.MONTHLY)
+            val now = Calendar.getInstance(utc).apply {
+                clear()
+                set(2025, Calendar.FEBRUARY, 28, 10, 0, 0)
+            }.timeInMillis
+            val expected = Calendar.getInstance(utc).apply {
+                clear()
+                set(2025, Calendar.MARCH, 31, 9, 0, 0)
+            }.timeInMillis
+            assertEquals(expected, SchedulePolicy.evaluateStart(window, now).nextEligibleAtMs)
+            val februaryWindow = SchedulePolicy.evaluateStart(window, Calendar.getInstance(utc).apply {
+                clear()
+                set(2025, Calendar.FEBRUARY, 28, 9, 0, 0)
+            }.timeInMillis)
+            assertTrue(februaryWindow.allowed)
+        } finally {
+            TimeZone.setDefault(oldZone)
+        }
+    }
+
+    @Test fun repeatingDailyCrossMidnight_remainsOpenAndDoesNotScheduleBeforeAnchor() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val oldZone = TimeZone.getDefault()
+        TimeZone.setDefault(utc)
+        try {
+            val start = Calendar.getInstance(utc).apply {
+                clear()
+                set(2025, Calendar.JANUARY, 2, 23, 30, 0)
+            }.timeInMillis
+            val window = SchedulePolicy.WorkWindow(start, start + 2 * 60 * 60 * 1000L, 0, null,
+                SchedulePolicy.RepeatRule.DAILY)
+            val nextMorning = Calendar.getInstance(utc).apply {
+                clear()
+                set(2025, Calendar.JANUARY, 3, 0, 30, 0)
+            }.timeInMillis
+            assertTrue(SchedulePolicy.evaluateStart(window, nextMorning).allowed)
+
+            val beforeAnchor = Calendar.getInstance(utc).apply {
+                clear()
+                set(2025, Calendar.JANUARY, 2, 22, 0, 0)
+            }.timeInMillis
+            assertFalse(SchedulePolicy.evaluateStart(window, beforeAnchor).allowed)
+            assertEquals(start, SchedulePolicy.evaluateStart(window, beforeAnchor).nextEligibleAtMs)
+        } finally {
+            TimeZone.setDefault(oldZone)
+        }
     }
 
     @Test fun isDeadlinePassed_true() {
