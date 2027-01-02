@@ -20,10 +20,13 @@ class QuotaReviewWatchTest {
     ) = QuotaReviewWatch.evaluate(watch, revisionId, session, nowWall, nowElapsed, revision, started,
         foreground, paused, claim, evidence, alternate)
 
-    @Test fun readyConsumesWatchExactlyOnce() {
-        val result = evaluate()
+    @Test fun readyOfferRemainsRevalidatableUntilOwnerConsumesIt() {
+        val watch = makeWatch()
+        val result = evaluate(watch = watch)
         assertEquals(QuotaReviewWatch.Status.READY, result.status)
-        assertNull(result.watch)
+        assertSame(watch, result.watch)
+        assertEquals(QuotaReviewWatch.Status.DISARMED,
+            evaluate(watch = result.watch!!, claim = false).status)
     }
 
     @Test fun missingEvidenceOrAlternateWaitsWithoutConsumingWatch() {

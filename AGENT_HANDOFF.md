@@ -2,7 +2,14 @@
 
 **Canonical handoff for ClydeVibe:** this file is the single handoff record; all handoff docs merge here. `~/agent_handoff_current.md`, `docs/CODEX_HANDOFF.md` and `~/projects/dex-lab/HANDOFF.md` are not used for ClydeVibe work.
 
-Updated 2027-01-01 (Codex takeover from OpenCode)
+Updated 2027-01-02 (authenticated Copilot reconciliation and continued roadmap development)
+
+## Current continuation pointer (2027-01-02)
+- Verified merged main: `1978e8cd10ea13436dceace79f02a8f0c0ba1288`, exact Android CI 53322244768 passed on tree `e802124bc87ef3cdb5ca0fd9483e66ea569b7ab1`.
+- Next published slice: `feat/observed-readiness-instrumentation-20270102`, commit `78105c8264f1d54e901eaa321151f5d5c703249f`, Android CI 53323293663 was still in progress at last observation. Do not merge without exact success.
+- Following published stacked slice: `feat/quota-watch-sdk-preflight-20270102`, commit `88e7fdfa76e0c5b38e76a717c5a0cbc9541fba06` (tree `eb32efa62fa362922e813621e8362f53318f1552`), full host suite passed; exact Android CI required after predecessor validation. Preserved remotely without interrupting the predecessor build.
+- Resume local worktree `ClydeVibe-handback-combined-20270102`, local branch `integration/handback-copilot-remote`. The remote commits are exact tree equivalents; local SHAs differ because publication used the GitHub connector, not direct Git push. See final handoff sections for changes and explicit remaining scope.
+- Next priorities: actual safe provider-specific continuation/verified quota and model capabilities, broader resolver-backed package management, workflow integration, remote provenance/portability, and Android ARM64/Galaxy DeX acceptance. Do not infer physical, provider, OBD vehicle or stable release acceptance from host or CI results.
 
 ## Owner direction
 

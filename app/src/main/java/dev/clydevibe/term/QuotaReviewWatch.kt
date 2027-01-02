@@ -63,6 +63,7 @@ internal object QuotaReviewWatch {
         }
         if (candidate == null) return Evaluation(Status.WAIT, watch, "Waiting for fresh quota evidence.")
         if (!eligibleAlternate) return Evaluation(Status.WAIT, watch, "Quota evidence found; no eligible alternate is available.")
-        return Evaluation(Status.READY, null, "Fresh quota evidence found. Owner review is available.")
+        // Keep the bounded offer revalidatable until the owner explicitly consumes it.
+        return Evaluation(Status.READY, watch, "Fresh quota evidence found. Owner review is available.")
     }
 }

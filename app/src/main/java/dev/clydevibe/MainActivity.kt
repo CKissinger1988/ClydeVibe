@@ -4796,6 +4796,7 @@ jobs:
             return
         }
         // Keep the arm until the owner selects the offer; every tap revalidates fresh evidence.
+        quotaWatch = result.watch
         if (::quotaWatchAction.isInitialized) {
             val ready = result.status == QuotaReviewWatch.Status.READY
             quotaWatchOffered = ready
