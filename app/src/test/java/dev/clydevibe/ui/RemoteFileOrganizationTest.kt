@@ -21,9 +21,12 @@ class RemoteFileOrganizationTest {
 
     @Test fun actualHelperProtectsExistingFilesAndStaleContent() {
         assumeTrue(runCatching {
-            ProcessBuilder("python3", "-c", "import ctypes, os; assert hasattr(ctypes.CDLL(None), 'renameat2') and hasattr(os, 'O_NOFOLLOW')").start().waitFor() == 0
+            ProcessBuilder(
+                "python3", "-c",
+                "import ctypes, os; root=os.open('/', os.O_RDONLY | os.O_DIRECTORY); os.close(root); assert hasattr(ctypes.CDLL(None), 'renameat2') and hasattr(os, 'O_NOFOLLOW') and os.open in os.supports_dir_fd and os.mkdir in os.supports_dir_fd and os.stat in os.supports_dir_fd",
+            ).start().waitFor() == 0
         }.getOrDefault(false))
-        val root = Files.createTempDirectory("remote-organize").toFile()
+        val root = Files.createTempDirectory("remote-organize").toFile().canonicalFile
         try {
             fun run(action: String, expected: String, old: String, new: String, vararg parents: String): Int {
                 val process = ProcessBuilder(listOf("python3", "-I", "-c", RemoteFileOrganization.helper,

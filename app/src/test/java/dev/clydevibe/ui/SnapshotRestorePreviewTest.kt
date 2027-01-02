@@ -44,7 +44,11 @@ class SnapshotRestorePreviewTest {
                 val output = p.inputStream.bufferedReader().readText()
                 return p.waitFor() to output
             }
-            assumeTrue(run("python3 -c 'import hashlib; assert hasattr(hashlib, \"file_digest\")'").first == 0)
+            assumeTrue(
+                run(
+                    "python3 -c 'import hashlib, os; assert hasattr(hashlib, \"file_digest\") and hasattr(os, \"link\") and os.link in os.supports_follow_symlinks'",
+                ).first == 0,
+            )
             val (code, output) = run(SnapshotRestorePreview.createCommand(project.path, archive.path, "Build 'test'"))
             assertEquals(output, 0, code)
             val (previewCode, preview) = run(SnapshotRestorePreview.previewCommand(archive.path))

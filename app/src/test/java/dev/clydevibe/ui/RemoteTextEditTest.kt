@@ -74,7 +74,10 @@ class RemoteTextEditTest {
 
     @Test fun realCreatorNeverOverwritesOrFollowsDirectoryAliases() {
         assumeTrue(runCatching {
-            ProcessBuilder("python3", "-c", "import os; assert hasattr(os, 'O_NOFOLLOW')").start().waitFor() == 0
+            ProcessBuilder(
+                "python3", "-c",
+                "import os; assert hasattr(os, 'O_NOFOLLOW') and hasattr(os, 'link') and os.open in os.supports_dir_fd and os.link in os.supports_dir_fd and os.link in os.supports_follow_symlinks",
+            ).start().waitFor() == 0
         }.getOrDefault(false))
         val root = Files.createTempDirectory("remote-create").toFile().canonicalFile
         try {
