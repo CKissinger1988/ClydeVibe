@@ -217,9 +217,129 @@ preflight_project() (
   else echo "[missing] executable Gradle wrapper or system Gradle"; missing=1; fi
   if command -v java >/dev/null 2>&1; then echo "[present] Java command"
   else echo "[missing] Java command"; missing=1; fi
-  echo "Checking configured SDK baseline: Android 35 / build-tools 35.0.0"
-  check_file "$SDK_ROOT/platforms/android-35/android.jar" "Android 35 platform"
-  aapt="$SDK_ROOT/build-tools/35.0.0/aapt2"
+  build_file=""
+  if [ -L "$project/app" ]; then
+    echo "[unknown] app module directory is a symlink"; missing=1
+  elif [ -f "$project/app/build.gradle" ] && [ ! -L "$project/app/build.gradle" ] &&
+      [ -f "$project/app/build.gradle.kts" ] && [ ! -L "$project/app/build.gradle.kts" ]; then
+    echo "[unknown] both Groovy and Kotlin app build files are present"; missing=1
+  elif [ -f "$project/app/build.gradle" ] && [ ! -L "$project/app/build.gradle" ]; then
+    build_file="$project/app/build.gradle"
+  elif [ -f "$project/app/build.gradle.kts" ] && [ ! -L "$project/app/build.gradle.kts" ]; then
+    build_file="$project/app/build.gradle.kts"
+  else
+    echo "[unknown] app build file must be a regular, non-symlink file"; missing=1
+  fi
+  compile_sdk=""; build_tools=""; selection_unknown=0
+  [ -n "$build_file" ] || selection_unknown=1
+  # AGP may select another SDK root via local.properties. Do not follow or print
+  # private paths; conservatively mark the effective root unverified.
+  if [ -e "$project/local.properties" ] || [ -L "$project/local.properties" ]; then
+    echo "[unknown] local.properties may override the configured SDK root"; missing=1; selection_unknown=1
+  fi
+  if [ -n "$build_file" ]; then
+    declarations="$(/usr/bin/python3 -I - "$build_file" <<'PY'
+import os, re, stat, sys
+path = sys.argv[1]
+try:
+    before = os.lstat(path)
+    if not stat.S_ISREG(before.st_mode) or before.st_size > 131072:
+        raise ValueError("unsafe build file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        opened = os.fstat(fd)
+        def identity(info):
+            return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        if identity(opened) != identity(before):
+            raise ValueError("build file changed")
+        data = os.read(fd, 131073)
+        after = os.fstat(fd)
+        if len(data) > 131072 or len(data) != opened.st_size or identity(opened) != identity(after):
+            raise ValueError("build file changed or oversized")
+    finally:
+        os.close(fd)
+    text = data.decode("utf-8", "strict")
+except (OSError, UnicodeError, ValueError):
+    print("UNKNOWN compileSdk")
+    print("UNKNOWN buildToolsVersion")
+    raise SystemExit(0)
+if chr(34) * 3 in text or chr(39) * 3 in text:
+    print("UNKNOWN compileSdk")
+    print("UNKNOWN buildToolsVersion")
+    raise SystemExit(0)
+block = False
+found = {"compileSdk": [], "buildToolsVersion": []}
+for raw in text.splitlines():
+    line = raw
+    while True:
+        if block:
+            end = line.find("*/")
+            if end < 0:
+                line = ""
+                break
+            line = line[end + 2:]
+            block = False
+        start = line.find("/*")
+        slash = line.find("//")
+        if slash >= 0 and (start < 0 or slash < start):
+            line = line[:slash]
+            break
+        if start < 0:
+            break
+        end = line.find("*/", start + 2)
+        if end < 0:
+            line = line[:start]
+            block = True
+            break
+        line = line[:start] + " " + line[end + 2:]
+    line = line.strip()
+    if not line:
+        continue
+    if re.search(r"\bcompileSdk(?:Version)?\b", line):
+        match = re.fullmatch(r"compileSdk(?:Version)?(?:\s*=\s*|\s+)([0-9]{1,3})\s*;?", line)
+        found["compileSdk"].append(match.group(1) if match and int(match.group(1)) >= 1 else None)
+    if re.search(r"\bbuildToolsVersion\b", line):
+        match = re.fullmatch(r"buildToolsVersion(?:\s*=\s*|\s+)[\"']([0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?)[\"']\s*;?", line)
+        found["buildToolsVersion"].append(match.group(1) if match else None)
+for key in ("compileSdk", "buildToolsVersion"):
+    values = found[key]
+    if block:
+        print("UNKNOWN " + key)
+    elif not values:
+        print("ABSENT " + key)
+    elif len(values) != 1 or values[0] is None:
+        print("UNKNOWN " + key)
+    else:
+        print("LITERAL " + key + " " + values[0])
+PY
+)" || declarations=""
+    declaration_count=0
+    while IFS=' ' read -r state key value; do
+      case "$state:$key" in
+        LITERAL:compileSdk) compile_sdk="$value"; declaration_count=$((declaration_count + 1)) ;;
+        LITERAL:buildToolsVersion) build_tools="$value"; declaration_count=$((declaration_count + 1)) ;;
+        ABSENT:compileSdk|ABSENT:buildToolsVersion)
+          echo "[unknown] $key declaration absent; checking legacy baseline only"; missing=1; selection_unknown=1; declaration_count=$((declaration_count + 1)) ;;
+        UNKNOWN:compileSdk|UNKNOWN:buildToolsVersion)
+          echo "[unknown] unsupported or dynamic $key declaration"; missing=1; selection_unknown=1; declaration_count=$((declaration_count + 1)) ;;
+      esac
+    done <<EOF
+$declarations
+EOF
+    if [ "$declaration_count" -ne 2 ]; then
+      echo "[unknown] static SDK declaration inspection did not complete"; missing=1; selection_unknown=1
+    fi
+  fi
+  [ -n "$compile_sdk" ] || compile_sdk=35
+  [ -n "$build_tools" ] || build_tools=35.0.0
+  if [ "$selection_unknown" -eq 0 ] && [ -n "$compile_sdk" ] && [ -n "$build_tools" ]; then
+    echo "Checking literal SDK declarations: compileSdk $compile_sdk; build-tools $build_tools"
+  else
+    echo "Checking known SDK packages only (fallback is not the effective selection): compileSdk $compile_sdk; build-tools $build_tools"
+  fi
+  check_file "$SDK_ROOT/platforms/android-$compile_sdk/android.jar" "Android $compile_sdk platform"
+  aapt="$SDK_ROOT/build-tools/$build_tools/aapt2"
   if [ ! -f "$aapt" ] || [ ! -x "$aapt" ]; then echo "[missing] executable aapt2"; missing=1
   else
     echo "[present] executable aapt2"
@@ -235,7 +355,7 @@ preflight_project() (
       *) echo "[blocked] aapt2 ELF architecture differs from host"; missing=1 ;;
     esac
   fi
-  echo "Project target, effective SDK overrides, tool versions and build execution remain unverified."
+  echo "Literal SDK declarations were checked without executing project code; dynamic Gradle conventions and build execution remain unverified."
   [ "$missing" -eq 0 ]
 )
 
@@ -681,8 +801,9 @@ device_bridge() {
       bytes="$(wc -c < "$tmp/raw")"
       outcome=UNCONFIRMED
       count=0
-      if [ "$adb_exit" -eq 0 ] && [ "$bytes" -le 1048576 ] &&
-          [ "$(selected_device "$approved" 2>/dev/null || true)" = "$approved" ]; then
+      target_check=UNAVAILABLE
+      [ "$(selected_device "$approved" 2>/dev/null || true)" = "$approved" ] && target_check=CONFIRMED
+      if [ "$adb_exit" -eq 0 ] && [ "$bytes" -le 1048576 ] && [ "$target_check" = CONFIRMED ]; then
         parsed="$(tr -d '\r' < "$tmp/raw" | awk '
           /^INSTRUMENTATION_FAILED|^INSTRUMENTATION_ABORTED|^FAILURES!!!|^INSTRUMENTATION_RESULT: shortMsg=/ { failed=1 }
           /^INSTRUMENTATION_STATUS_CODE: -[12]$/ { failed=1 }
@@ -705,13 +826,13 @@ device_bridge() {
       report="$directory/${stamp}_${safe_serial}_instrument.txt"
       # Fixed fields only. No raw runner output, stack traces or logcat is retained.
       (set -C; {
-        printf 'Format: CV_INSTRUMENT_1\nTimestamp: %s\nSerial: %s\nComponent: %s\n' "$stamp" "$approved" "$component"
-        printf 'Outcome: %s\nReported tests: %s\nADB exit: %s\n' "$outcome" "$count" "$adb_exit"
+        printf 'Format: CV_INSTRUMENT_2\nTimestamp: %s\nSerial: %s\nComponent: %s\n' "$stamp" "$approved" "$component"
+        printf 'Outcome: %s\nReported tests: %s\nADB exit: %s\nTarget check: %s\n' "$outcome" "$count" "$adb_exit" "$target_check"
       } > "$report") || { echo "Could not save instrumentation report." >&2; return 4; }
       digest="$(sha256sum < "$report")"; digest="${digest%% *}"
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$stamp" "$approved" "$component" "$outcome" "$count" "${report##*/}" "$digest" >> "$directory/instrument-history.tsv" ||
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$stamp" "$approved" "$component" "$outcome" "$count" "$target_check" "${report##*/}" "$digest" >> "$directory/instrument-history.tsv" ||
         { echo "Report saved but history could not be updated." >&2; return 4; }
-      printf 'Instrumentation outcome: %s\nInstrumentation reported tests: %s\nInstrumentation report: %s\nInstrumentation report SHA-256: %s\n' "$outcome" "$count" "$report" "$digest"
+      printf 'Instrumentation outcome: %s\nInstrumentation reported tests: %s\nInstrumentation target check: %s\nInstrumentation report: %s\nInstrumentation report SHA-256: %s\n' "$outcome" "$count" "$target_check" "$report" "$digest"
       [ "$outcome" = PASSED ]
       ;;
     install-reviewed) device_install_reviewed "$@" ;;
@@ -809,8 +930,14 @@ device_bridge() {
           NF==7 && $1 ~ /^[0-9-]+$/ && $2 ~ /^[A-Za-z0-9._:-]+$/ &&
           $3 ~ /^[A-Za-z][A-Za-z0-9_.]*\/[A-Za-z._][A-Za-z0-9._]*$/ &&
           $4 ~ /^(PASSED|FAILED|UNCONFIRMED)$/ && $5 ~ /^[0-9]+$/ &&
-          $6 ~ /^[A-Za-z0-9._-]+_instrument[.]txt$/ && length($7)==64 && $7 ~ /^[a-f0-9]+$/ { print }
-        ' | while IFS="$tab" read -r stamp serial component outcome count name digest; do
+          $6 ~ /^[A-Za-z0-9._-]+_instrument[.]txt$/ && length($7)==64 && $7 ~ /^[a-f0-9]+$/ {
+            print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 "\tUNKNOWN\t" $6 "\t" $7
+          }
+          NF==8 && $1 ~ /^[0-9-]+$/ && $2 ~ /^[A-Za-z0-9._:-]+$/ &&
+          $3 ~ /^[A-Za-z][A-Za-z0-9_.]*\/[A-Za-z._][A-Za-z0-9._]*$/ &&
+          $4 ~ /^(PASSED|FAILED|UNCONFIRMED)$/ && $5 ~ /^[0-9]+$/ &&
+          $6 ~ /^(CONFIRMED|UNAVAILABLE)$/ && $7 ~ /^[A-Za-z0-9._-]+_instrument[.]txt$/ && length($8)==64 && $8 ~ /^[a-f0-9]+$/ { print }
+        ' | while IFS="$tab" read -r stamp serial component outcome count target_check name digest; do
           report="$directory/$name"
           [ ! -L "$report" ] && [ -f "$report" ] || continue
           size="$(wc -c < "$report")"
@@ -819,9 +946,18 @@ device_bridge() {
           [ "$actual" = "$digest" ] || continue
           adb_exit="$(sed -n 's/^ADB exit: \([0-9][0-9]*\)$/\1/p' "$report")"
           case "$adb_exit" in ''|*[!0-9]*) continue ;; esac
-          expected="$(printf 'Format: CV_INSTRUMENT_1\nTimestamp: %s\nSerial: %s\nComponent: %s\nOutcome: %s\nReported tests: %s\nADB exit: %s\n' "$stamp" "$serial" "$component" "$outcome" "$count" "$adb_exit" | sha256sum)"
+          format="$(sed -n '1s/^Format: \(CV_INSTRUMENT_[12]\)$/\1/p' "$report")"
+          if [ "$format" = CV_INSTRUMENT_1 ] && [ "$target_check" = UNKNOWN ]; then
+            expected="$(printf 'Format: CV_INSTRUMENT_1\nTimestamp: %s\nSerial: %s\nComponent: %s\nOutcome: %s\nReported tests: %s\nADB exit: %s\n' "$stamp" "$serial" "$component" "$outcome" "$count" "$adb_exit" | sha256sum)"
+          elif [ "$format" = CV_INSTRUMENT_2 ]; then
+            report_target="$(sed -n 's/^Target check: \(CONFIRMED\|UNAVAILABLE\)$/\1/p' "$report")"
+            [ "$report_target" = "$target_check" ] || continue
+            expected="$(printf 'Format: CV_INSTRUMENT_2\nTimestamp: %s\nSerial: %s\nComponent: %s\nOutcome: %s\nReported tests: %s\nADB exit: %s\nTarget check: %s\n' "$stamp" "$serial" "$component" "$outcome" "$count" "$adb_exit" "$target_check" | sha256sum)"
+          else
+            continue
+          fi
           [ "${expected%% *}" = "$digest" ] || continue
-          printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$stamp" "$serial" "$component" "$outcome" "$count" "$name" "$digest"
+          printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$stamp" "$serial" "$component" "$outcome" "$count" "$name" "$digest" "$target_check"
         done
       else echo "No instrumentation reports for this project."; fi
       ;;

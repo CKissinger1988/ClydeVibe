@@ -124,6 +124,32 @@ internal object WorkspaceStatePreflight {
         )
     }
 
+    /** Actual bounded helper observations; unlike the synthetic count-only rehearsal, these
+     * compare repository and exact tracked/staged/status fingerprints. The start of capture
+     * is a conservative observation time; unavailable snapshots never establish readiness.
+     */
+    data class ObservedSnapshot(val snapshot: HandoffGitSnapshot, val capturedAtMs: Long)
+
+    fun evaluateObserved(
+        current: ObservedSnapshot?,
+        previous: ObservedSnapshot?,
+        activeSessionCount: Int,
+        checkpointSavedAtMs: Long?,
+        nowMs: Long,
+    ): PreflightResult {
+        fun fresh(at: Long?) = at != null && at > 0L && at <= nowMs && nowMs - at <= MAX_AGE_MS
+        val stale = !fresh(checkpointSavedAtMs)
+        val changed = current != null && previous != null && current.snapshot != previous.snapshot
+        fun blocked(reason: String) = PreflightResult(false, reason, true, changed, stale)
+        if (current == null || !fresh(current.capturedAtMs)) return blocked("Current Git snapshot unavailable or stale.")
+        if (previous == null || !fresh(previous.capturedAtMs)) return blocked("No fresh retained baseline; review the current Git snapshot.")
+        if (changed) return blocked("Repository or Git fingerprint changed; review the new snapshot.")
+        if (stale) return blocked("Checkpoint unavailable, expired or in the future.")
+        if (activeSessionCount <= 0) return blocked("No tracked running session is available for review.")
+        return PreflightResult(true, "Bounded Git fingerprints match the retained baseline. This does not verify agent state.",
+            false, false, false)
+    }
+
     /** Capture a workspace identity from bounded Git helper output.
      * All values are bounded counts; raw paths and diff contents are never retained.
      */

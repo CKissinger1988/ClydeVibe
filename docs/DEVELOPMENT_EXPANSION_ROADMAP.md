@@ -665,12 +665,12 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 - Each module has focused JUnit4 tests; all compile cleanly via `lab-build :app:compileDebugKotlin`
 
 **Phase 18 policy modules (2027-01-02)** — Pure `dev.clydevibe.term` metadata-only units:
-- `SchedulePolicy` — work window definitions (one-shot/repeating daily/weekly/monthly), start evaluation, next-eligible-time computation
-- `DeadlinePolicy` — deadline tracking with status (ON_TRACK/AT_RISK/BLOCKED/PASSED), 10-minute staleness guard
-- `ChangeBudgetPolicy` — owner-configurable file/line/project change budgets with period reset, exceeded-limit reporting
+- `SchedulePolicy` — work window definitions (one-shot/repeating daily/weekly/monthly), start evaluation, next-eligible-time computation; connected to TaskInbox.Entry.schedulePolicy and evaluated in TaskInbox.prepare() to block preparation outside the work window. UI wired into MainActivity.editInboxEntry() and editInboxSchedule().
+- `DeadlinePolicy` — deadline tracking with status (ON_TRACK/AT_RISK/BLOCKED/PASSED), 10-minute staleness guard; connected to TaskInbox.Entry.deadlinePolicy and exposed via advisory TaskInbox.deadlineEvaluation(). UI wired into MainActivity.editInboxEntry() and displayed in showTaskInbox() entry rows.
+- `ChangeBudgetPolicy` — owner-configurable file/line/project change budgets with period reset, exceeded-limit reporting; connected to TaskInbox.Entry.changeBudget and exposed via TaskInbox.changeBudgetEvaluation(). UI wired into MainActivity.editInboxEntry() and displayed in showTaskInbox() entry rows.
 - `IndependentReview` — structured independent review records with Verdict options (GO/PAUSE/HOLD/REVIEW/ABORT), guard-based decision logic, advisory only, no state mutation
 - Each module has focused JUnit4 tests; all compile cleanly via `lab-build :app:compileDebugKotlin`
-- Connection to TaskInbox/AgentActivityJournal, local CI verification, and owner UI acceptance remain required
+- TaskInbox encode/decode round-trips verified. UI verified on DeX display 6 (Task Inbox shows schedule/deadline/budget status). Android CI verification and owner UI acceptance remain required.
 
 **Phase 19-20 code-implementable items (2027-01-02)** — Pure `dev.clydevibe.term` metadata policy units supporting scheduling, deadlines, and change budgets:
 - Schedule windows with repeat rules (daily/weekly/monthly) for queued task control
@@ -749,6 +749,19 @@ Completed scheduled tasks support an explicit daily or weekly next-occurrence pr
 - Recovery bundle export containing reviewed task metadata, selected checkpoints and evidence. Preview contents and destination, exclude credentials, and require explicit confirmation before writing or sharing.
 
 **Dependencies and acceptance:** follow Phases 14 through 19. Add tests for dependency graph consistency, dry-run nonmutation, change-budget boundaries, environment redaction, branch identity and confirmation, notification routing, readiness diagnostics and recovery-bundle filtering. Verify interrupted export recovery and owner-run Galaxy DeX workflows. Keep this phase proposed until implemented and validated.
+
+### DeX acceptance testing — completed 2027-01-02
+- Device: Galaxy SM-S731U, DeX display 6 (1920x1080 "HP w2408", FLAG_EXTERNAL_DEX_HOSTING)
+- APK: debug build from feat/quota-watch-sdk-preflight-20270102 (edd49b2b)
+- Verified on DeX:
+  - App launches and runs in freeform windowing mode
+  - Main workspace screen with active sessions
+  - Three-dot menu → Work/Agents/Activity navigation
+  - Agent Operations Center: all sections functional
+  - Task Inbox: network validation, queue status, New request, Task portability
+  - Provider Status: local check, inventory history, health history, refresh
+  - Session creation: OPENCODE session created successfully
+  - Touch and keyboard input on DeX: confirmed working
 
 ### Cross-phase product organization requirement — Progressive workspace UX
 **Required for all provider, task and automation phases; not yet implemented for this proposed scope**
@@ -899,3 +912,10 @@ The overnight Copilot work overlaps the initial handback fixes. Recover missing 
 ### Combined handback integration
 Independent feature branch Android CI passed. Combined tree retains the remote organization, encrypted transfer, offline raw proposal and instrumentation evidence enhancements together with the Copilot reconciliation. Runtime revision 26 supersedes both independent asset revisions. Combined Android CI and physical acceptance are still required.
 Remote organization now isolates its mutation runner from ordinary browsing and explicitly reports uncertainty after interrupted or unconfirmed changes. The instrumentation real-timeout regression checks child cleanup without shortening production timeout. The source-session evidence policy is connected to the handoff review using current-revision and process-bound, bounded PTY activity/exit timestamps; previous-revision quota hints are suppressed. This is not a provider-authenticated result or automatic failover.
+
+### Observed handoff readiness and instrumentation workflow reminders
+The handoff preview now evaluates actual bounded Git snapshots including repository, HEAD and status/staged/tracked fingerprints against a fresh retained baseline and checkpoint. Current tracked source claim evidence is bound to the exact profile, lineage and revision; missing, duplicate, competing or future claims and paused routing prevent an automatic-readiness conclusion. Manual separate review tabs remain available without prompt submission. Instrumentation reports explicitly retain post-run authorization of the pinned serial, preserve legacy history, and can create configured review reminders after a definitive reported pass/failure. Unknown, cancelled or contradictory outcomes do not trigger reminders. Subsequent foreground recipe execution still requires the existing one-shot review/arm. Runtime revision 27 refreshes the helper; real provider execution, device validation and full automatic continuation remain open.
+
+### Foreground quota review watch and retained build outcomes
+Agent Operations now exposes a one-shot owner-armed quota watch for the exact currently claimed task and running PTY. A five-minute foreground window and fresh observed categories gate a compact explicit review action; the watch disarms on backgrounding, session/task changes, pause, claim loss or expiry. This can surface an eligible alternate without polling providers or replaying work. No CLI submission or automatic retry is performed. Build environment snapshots now show the separately observed local task outcome, bound to the existing run lineage and retained history; missing or contradictory process evidence stays unknown. System-tool sample timing and unverified CI/device claims remain separate.
+Android project SDK preflight now checks supported literal compile SDK/build-tools declarations against matching installed packages and AAPT2 ELF architecture. Ambiguous or dynamic Gradle declarations and possible local.properties root overrides remain incomplete; the known baseline may be inspected but is not called effective configuration. No project or SDK binary is executed. Runtime revision 28 refreshes the helper; real Gradle resolution and ARM64 hardware verification remain required.

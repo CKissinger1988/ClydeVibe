@@ -17,7 +17,9 @@ class InstrumentationTest(unittest.TestCase):
             adb = root / "adb"
             adb.write_text("""#!/bin/sh
 if [ "$1" = devices ]; then
-  printf 'List of devices attached\\nserial123\\tdevice\\n'
+  status=device
+  [ ! -f "$DEVICE_DOWN_FILE" ] || status=offline
+  printf 'List of devices attached\\nserial123\\t%s\\n' "$status"
 elif [ "$1" = -s ] && [ "$2" = serial123 ] && [ "$3" = shell ] &&
      [ "$4" = am ] && [ "$5" = instrument ] && [ "$6" = -w ] && [ "$7" = -r ] &&
      [ "$8" = example.test/androidx.test.Runner ]; then
@@ -26,6 +28,7 @@ elif [ "$1" = -s ] && [ "$2" = serial123 ] && [ "$3" = shell ] &&
     fail) printf 'secret test output\\nFAILURES!!!\\nINSTRUMENTATION_CODE: -1\\n' ;;
     unknown) printf 'secret test output\\nINSTRUMENTATION_CODE: -1\\n' ;;
     timeout) echo "$$" > "$ADB_PID_FILE"; sleep 30 & echo "$!" > "$ADB_CHILD_PID_FILE"; wait ;;
+    disconnect) : > "$DEVICE_DOWN_FILE"; printf 'secret test output\\nOK (2 tests)\\nINSTRUMENTATION_CODE: -1\\n' ;;
     large) head -c 1100000 /dev/zero; printf '\\nOK (2 tests)\\nINSTRUMENTATION_CODE: -1\\n' ;;
   esac
 else
@@ -41,8 +44,10 @@ fi
             timeout_shim.chmod(0o755)
             adb_pid_file = root / "adb.pid"
             adb_child_pid_file = root / "adb-child.pid"
+            device_down_file = root / "device-down"
             env = dict(os.environ, HOME=directory, CLYDEVIBE_ADB=str(adb),
                        ADB_PID_FILE=str(adb_pid_file), ADB_CHILD_PID_FILE=str(adb_child_pid_file),
+                       DEVICE_DOWN_FILE=str(device_down_file),
                        PATH=directory + os.pathsep + os.environ["PATH"])
 
             def run(*args, result="pass", extra_env=None):
@@ -52,7 +57,10 @@ fi
 
             component = "example.test/androidx.test.Runner"
             for result, expected in (("pass", "PASSED"), ("fail", "FAILED"),
-                                     ("unknown", "UNCONFIRMED"), ("large", "UNCONFIRMED")):
+                                     ("unknown", "UNCONFIRMED"), ("large", "UNCONFIRMED"),
+                                     ("disconnect", "UNCONFIRMED")):
+                if result == "disconnect":
+                    device_down_file.unlink(missing_ok=True)
                 response = run("instrument", "serial123", component, result=result)
                 self.assertEqual(response.returncode == 0, result == "pass", response.stderr)
                 self.assertIn("Instrumentation outcome: " + expected, response.stdout)
@@ -62,13 +70,18 @@ fi
                 report = pathlib.Path(report_path).read_bytes()
                 self.assertIn(("Outcome: " + expected).encode(), report)
                 self.assertIn(("Component: " + component).encode(), report)
+                expected_target = "UNAVAILABLE" if result == "disconnect" else "CONFIRMED"
+                self.assertIn(("Target check: " + expected_target).encode(), report)
+                self.assertIn("Instrumentation target check: " + expected_target, response.stdout)
                 self.assertNotIn(b"secret test output", report)
                 digest = hashlib.sha256(report).hexdigest()
                 self.assertIn("Instrumentation report SHA-256: " + digest, response.stdout)
 
+            device_down_file.unlink(missing_ok=True)
             response = run("instrument", "serial123", component, result="timeout")
             self.assertNotEqual(response.returncode, 0)
             self.assertIn("Instrumentation outcome: UNCONFIRMED", response.stdout)
+            self.assertIn("Instrumentation target check: CONFIRMED", response.stdout)
             timeout_report = next(line.split(": ", 1)[1] for line in response.stdout.splitlines()
                                   if line.startswith("Instrumentation report: "))
             self.assertIn(b"Outcome: UNCONFIRMED", pathlib.Path(timeout_report).read_bytes())
@@ -86,15 +99,31 @@ fi
                 else:
                     self.fail(f"instrumentation timeout left process {pid} running")
 
+            legacy_stamp = "20240101-010203-9"
+            legacy_component = component
+            legacy_report = root / ".clydevibe/device-tests" / (legacy_stamp + "_serial123_instrument.txt")
+            legacy_bytes = ("Format: CV_INSTRUMENT_1\n"
+                            f"Timestamp: {legacy_stamp}\nSerial: serial123\nComponent: {legacy_component}\n"
+                            "Outcome: PASSED\nReported tests: 3\nADB exit: 0\n").encode()
+            legacy_report.write_bytes(legacy_bytes)
+            legacy_digest = hashlib.sha256(legacy_bytes).hexdigest()
+            history_file = legacy_report.parent / "instrument-history.tsv"
+            with history_file.open("a") as history_stream:
+                history_stream.write("\t".join((legacy_stamp, "serial123", legacy_component, "PASSED", "3",
+                                                 legacy_report.name, legacy_digest)) + "\n")
+
             history = run("instrument-history")
             self.assertEqual(history.returncode, 0)
-            self.assertEqual(len(history.stdout.splitlines()), 5)
+            history_rows = history.stdout.splitlines()
+            self.assertEqual(len(history_rows), 7)
+            self.assertTrue(any(row.split("\t")[0] == legacy_stamp and row.split("\t")[7] == "UNKNOWN"
+                                for row in history_rows), history.stdout)
             self.assertNotIn("secret test output", history.stdout)
             self.assertNotEqual(run("instrument", "other", component).returncode, 0)
             self.assertNotEqual(run("instrument", "serial123", "example.test/Runner;id").returncode, 0)
-            self.assertEqual(len(run("instrument-history").stdout.splitlines()), 5)
+            self.assertEqual(len(run("instrument-history").stdout.splitlines()), 7)
             pathlib.Path(report_path).write_text("altered report")
-            self.assertEqual(len(run("instrument-history").stdout.splitlines()), 4)
+            self.assertEqual(len(run("instrument-history").stdout.splitlines()), 6)
 
 
 if __name__ == "__main__":

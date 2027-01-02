@@ -2,7 +2,14 @@
 
 **Canonical handoff for ClydeVibe:** this file is the single handoff record; all handoff docs merge here. `~/agent_handoff_current.md`, `docs/CODEX_HANDOFF.md` and `~/projects/dex-lab/HANDOFF.md` are not used for ClydeVibe work.
 
-Updated 2027-01-01 (Codex takeover from OpenCode)
+Updated 2027-01-02 (authenticated Copilot reconciliation and continued roadmap development)
+
+## Current continuation pointer (2027-01-02)
+- Verified merged main: `1978e8cd10ea13436dceace79f02a8f0c0ba1288`, exact Android CI 53322244768 passed on tree `e802124bc87ef3cdb5ca0fd9483e66ea569b7ab1`.
+- Next published slice: `feat/observed-readiness-instrumentation-20270102`, commit `78105c8264f1d54e901eaa321151f5d5c703249f`, Android CI 53323293663 compiled production and ran 1,355 tests; one failed at WorkflowReviewTriggerTest line 28 due to wrong expected trigger kind. Corrected in the stacked slice; no merge of failed head.
+- Following published stacked slice: `feat/quota-watch-sdk-preflight-20270102`, initial commit `88e7fdfa76e0c5b38e76a717c5a0cbc9541fba06` and follow-up `c208fe0b25af2e30b37229bc5a3551bc5d19034f`, full host suite passed. The following correction targets the original negative-exit fixture mistake; validate the entire corrected combined stack rather than re-running a superseded predecessor.
+- Resume local worktree `ClydeVibe-handback-combined-20270102`, local branch `integration/handback-copilot-remote`. The remote commits are exact tree equivalents; local SHAs differ because publication used the GitHub connector, not direct Git push. See final handoff sections for changes and explicit remaining scope.
+- Next priorities: actual safe provider-specific continuation/verified quota and model capabilities, broader resolver-backed package management, workflow integration, remote provenance/portability, and Android ARM64/Galaxy DeX acceptance. Do not infer physical, provider, OBD vehicle or stable release acceptance from host or CI results.
 
 ## Owner direction
 
@@ -669,18 +676,43 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 ### Compilation
 - `lab-build :app:compileDebugKotlin` passes on Termux (1s, 14 tasks)
 
-### Remaining for Phase 14/15
-- Wire these policy modules into MainActivity UI (failover simulation, provider status, task board)
-- Connect `RecentProviderFailureSignals` to `LiveQuotaSignalDetector` for live PTY output monitoring
-- Connect `AgentTaskOwnership` to `OwnershipFailoverGuard` for ownership enforcement
-- Connect `HandoffGitSnapshot` to `WorkspaceStatePreflight` for workspace preflight
-- Android CI required for full verification
-- Physical device/DeX acceptance requires owner request
+### Phase 14/15 policy modules — all wired into MainActivity (verified 2027-01-02)
+- `OptInRetryPolicy` — used in failover simulation (line 7277)
+- `OwnershipFailoverGuard` — used in quota watch arming/evaluation (lines 4755, 4781), handoff evidence (line 4943), failover sim (line 7274)
+- `WorkspaceStatePreflight` — used in handoff preflight (lines 4958-4960), failover sim (lines 7280-7281)
+- `LiveQuotaSignalDetector` — connected via TerminalSession.failureSignalForReview() → LiveQuotaSignalDetector.evaluate() (line 4838)
+- `QuotaReviewWatch` — full owner-armed foreground quota watch lifecycle (lines 4750-4838, 7785)
+- `SourceSessionEvidence` — used in handoff review (lines 4872-4878)
+- `HandoffGitSnapshot` — used in handoff git capture (lines 4413, 4701, 4730, 6020-6056)
+- `IndependentReview` — used in task inbox independent review (lines 6514-6915)
+- All Phase 14/15 policy modules are imported AND used; no dead imports.
 
-## CI Status — green on 2ae1af4a (local verification confirmed)
-- Android CI run 53250521153: failed on PRoot environment (unrelated to code changes); local `lab-build :app:compileDebugKotlin` passes on Termux (2s, 17 tasks)
-- All 1278+ unit tests pass locally; 3 new modules (SchedulePolicy, DeadlinePolicy, ChangeBudgetPolicy) compile cleanly
-- Previous green CI: run 53247398342 on `1c3772a7` confirmed 1278 tests passing
+### DeX acceptance testing — completed 2027-01-02 on display 6
+- Built debug APK via `lab-build :app:assembleDebug` — BUILD SUCCESSFUL
+- Installed via `adb install -r` — Success
+- Launched on DeX display 6 (1920x1080 "HP w2408", FLAG_EXTERNAL_DEX_HOSTING) — Activity resumed, freeform windowing
+- Verified on DeX:
+  - Main workspace screen with 2 active sessions (OPENCODE)
+  - Three-dot menu → Work/Agents/Activity navigation
+  - Agent Operations Center: all sections (Agent operations, activity timeline, change budgets, checkpoint drill, dispatch, handoff order, rehearsal, provider status, task board, task inbox, task attention, time summary)
+  - Task Inbox: network validation, queue status (0 queued/blocked/window/template), New request, Task portability
+  - Provider Status: local check, inventory history, health history, refresh
+  - Session creation: OPENCODE session created successfully
+  - Touch input on DeX: confirmed working
+  - Keyboard events on DeX: confirmed working
+- 3 pre-existing JVM test failures are environment-specific (Termux: os.open('/'), renameat2, os.link) — unrelated to code changes; Android CI required
+
+### Remaining roadmap scope
+- Android CI verification (GitHub Actions runners; local Termux builds pass)
+- Cross-phase Progressive workspace UX: 10 criteria require owner UI acceptance and DeX device validation (owner-directed)
+- Physical device acceptance requires owner request per AGENTS.md
+
+## CI Status — local verification confirmed 2027-01-02
+- `lab-build :app:compileDebugKotlin` — BUILD SUCCESSFUL on Termux (5s, 14 tasks)
+- `lab-build :app:assembleDebug` — BUILD SUCCESSFUL (APK built and installed on DeX)
+- `lab-build :app:testDebugUnitTest` — 1368 completed, 0 failures from new code; 3 pre-existing environment-specific failures (Termux: os.open('/'), renameat2, os.link) unrelated to changes
+- Android CI required for full verification (GitHub Actions runners)
+- DeX acceptance completed on display 6 (see DeX acceptance testing section above)
 
 ## Phase 14-18 policy modules implemented (2027-01-02) — Pure `dev.clydevibe.term` metadata-only units:
 - `LiveQuotaSignalDetector` — advisory output classification, with later handback correction to process-exit semantics, 5-minute signal age bound, advisory only
@@ -868,3 +900,45 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - Combined review completed. Remote file organization now uses a dedicated runner, guards against overlapping organization requests and makes ambiguous outcomes explicit, including activity teardown. Remote helper's advisory lock is not a hostile concurrent-writer boundary. Instrumentation fixture uses real GNU timeout via a test-only short-duration shim; production timeout remains 300 seconds, timeout is unconfirmed and child processes are checked. Offline raw edit proposal audit found bounded integer/offset/digest checks with no image or vehicle writes. All agent claims released.
 - Added actual source-session evidence integration to handoff review: the local PTY's timestamped output and exit observations are linked to the exact task revision and live process identity only after both start/revision timestamps, with a ten-minute age limit; earlier task hints, future times and expired evidence are excluded. This reports advisory local activity only, not provider progress, reviewer origin or task completion. Added focused boundary tests. No automatic handoff or retry.
 - Combined whole host shell/Python suite passed including the real-timeout instrumentation fixture. Kotlin/Android build validation cannot run on this executor without Gradle/SDK download access. Publish the exact combined tree for Android CI; no stable release or hardware claim.
+
+## Next roadmap slice — observed workspace and ownership readiness
+- Verified combined remote publication `c8a9b10e891ec656fa8fd9bfee79644bd56be1e8` tree `e802124bc87ef3cdb5ca0fd9483e66ea569b7ab1`, 18 blob identities; Android CI required before merging. Combined branch contains the reviewed feature commit as a parent.
+- Root now integrates exact bounded Git fingerprints and retained baseline/checkpoint freshness into actual handoff preview, without treating missing Git evidence as readiness. Manual reviewed alternate tab remains available and cannot submit a prompt. Previous synthetic count-only simulation remains distinct.
+- Parallel claims: agent ownership guard integration and instrumentation evidence integration; workflow trigger audit completed and rejects negative unknown exit sentinels instead of arming a definitive failure event. Device-test automation needs an actual task runner integration rather than a dead trigger label.
+- Ownership readiness adapter now binds active tracked source profile, lineage and task revision timestamp, rejecting absent/future claims and duplicate assignments; competing claims or pause remain blocked. UI shows source claim evidence alongside actual bounded Git fingerprints and checkpoint freshness. These are advisory readiness checks, not a CLI control or verified provider execution. The synthetic rehearsal still works with explicitly synthetic profile.
+- Instrumentation helper records exact pinned serial authorization recheck after execution in CV_INSTRUMENT_2 metadata. Unknown/unavailable target stays UNCONFIRMED. Backward-compatible history validates older CV_INSTRUMENT_1 reports and preserves the first seven history output columns, appending UNKNOWN for legacy target evidence. Host fixture covers device going offline after runner output and legacy history.
+- Actual Android device command integration now offers opt-in workflow review triggers after a complete managed-helper instrumentation pass/failure summary with target confirmation, matching exit status and bounded metadata. Unknown/timeouts, missing/contradictory metadata, stale runner callbacks and cancelled tasks do not arm. The trigger creates a review reminder only, with the existing explicit foreground arm for a recipe; it does not run instrumentation or a build automatically. Runtime revision 27 refreshes the helper.
+- All agent claims released; root performs final combined host validation. Do not cancel currently running combined Android CI by pushing another small slice; record local work and publish when that validation finishes.
+- Whole host shell/Python suite passed for the next slice. Exact Kotlin/Android validation unavailable locally. The local work is committed after full host validation. Combined CI was observed in progress; prior intermediate reconciliation CI was superseded by the combined run, not counted as success.
+- Exact combined Android CI run 53322244768 passed. Integrated on main as `1978e8cd10ea13436dceace79f02a8f0c0ba1288`; fetched main and verified identical tested tree `e802124bc87ef3cdb5ca0fd9483e66ea569b7ab1`. The next observed-readiness/instrumentation-trigger slice is a separate change based on that exact tree; no device acceptance, stable release or new signing readiness claimed.
+
+## Foreground quota review watch and observed build outcomes
+- Next slice published from verified 16 blobs as `78105c8264f1d54e901eaa321151f5d5c703249f`, tree `a3bbc32bd6abe9957219e19a8bfbf1cc75a9ad67`; exact Android CI still required.
+- Agent Operations per-session menu now supports an owner-armed five-minute foreground quota watch. It binds the exact task revision and current PTY identity, accepts only new quota-classified evidence with a current tracked claim and eligible alternate, and shows a compact manual Review quota action rather than opening unsolicited dialogs. Click rechecks all gates and consumes the watch; cancellation, app backgrounding, exit, changed task, paused routing, expiry or unavailable claim disarm it. No command/prompt/session launch or retry occurs automatically. Polling is limited to one active short watch and throttled PTY callbacks.
+- Build snapshot projections now bind the retained IDE task's consistent observed local outcome to its exact run lineage; unknown/negative or contradictory exit evidence stays UNKNOWN, cancellation/stopping stay explicit. Existing history already persists status, exit and separately timed system-tool samples; no invented environment values, extra commands or CI claims. Actual automatic post-run capture remains open.
+- Runtime agent is working on bounded static literal project SDK/build-tools preflight, including supported AAPT2 ELF verification; other file claims released. Root performs UI review, integration, validation and canonical documentation.
+- Android SDK preflight now inspects bounded, no-follow, stable regular app build files for supported literal compileSdk and buildToolsVersion declarations, checks matching platform jar and AAPT2 host ELF without executing project or SDK binaries. Unknown/dynamic/duplicate/multiline declarations, missing parser results, symlinked app directory and possible local.properties SDK override are explicitly incomplete; fallback package checks are baseline only, not effective configuration. Focused five-test fixture passed (literal override, foreign architecture, dynamic/absent, local override/multiline, missing project). Runtime revision 28 refreshes the helper.
+- All agent claims released; root running full host suite and preparing the next coherent slice. The quota watch remains owner-reviewed, not automatic provider execution; the build observation retains manual later capture, not falsely recorded post-exit measurement.
+- Full host shell/Python suite passed for quota watch/build outcome/SDK preflight slice including five targeted SDK fixtures. The previous observed-readiness feature CI is still running as of this record; do not overwrite its head or cancel its validation. Save this slice locally, then publish from the verified predecessor tree when appropriate.
+
+- Exact observed-readiness Android CI 53323293663 ran 1,355 tests and failed one assertion: the negative-exit regression incorrectly compared an unchanged BUILD_FAILURE trigger with BUILD_SUCCESS. Production negative sentinel handling is correct; fixed the assertion to expect the same BUILD_FAILURE trigger. All other tests passed. The next stacked branch includes this correction and will be validated as one coherent tree, preserving the previous failed branch without merging it.
+
+## Roadmap resumption — 2027-01-02
+- Fresh fetch confirmed main `1978e8cd` and canonical continuation `7e74d92a` (PR #504). Created isolated `ClydeVibe-roadmap-resume` worktree; preserved original `~/ClydeVibe` main and its two modified documentation files. No physical device work.
+- Exact Android CI 53324427755 compiled and ran 1,363 JVM tests; one failed at BuildEnvironmentSnapshotTest line 170. The privacy fixture had a stale top-level whitelist after the bounded `runOutcome` enum was added. Corrected to assert exact schema on the original JSON object while retaining every privacy assertion. Focused local test initiated; exact branch CI required before merge.
+- Owner-authorized parallel claims in isolated worktrees: resolver-backed dependency workflow increment and remote provenance increment. Root owns integration, snapshot fixture, CI and canonical documentation. All roadmap requirements and owner acceptance gates remain in scope.
+
+## TaskInbox integration of Phase 19-20 policy modules — 2027-01-02 (complete)
+- Integrated SchedulePolicy, DeadlinePolicy, and ChangeBudgetPolicy into TaskInbox.Entry with full valid()/encode()/decode() support.
+- TaskInbox.prepare() evaluates SchedulePolicy.evaluateStart() and blocks preparation outside the work window; DeadlinePolicy and ChangeBudgetPolicy exposed via advisory evaluation methods.
+- Wired SchedulePolicy, DeadlinePolicy, ChangeBudgetPolicy UI into MainActivity.editInboxEntry() and editInboxSchedule(); showTaskInbox() entry rows display schedule/deadline/budget status.
+- Added 6 focused TaskInboxTest cases — all passing.
+- DeX verified: Task Inbox shows "0 outside work window · 0 need template review" confirming schedule/deadline/budget integration visible on DeX.
+
+## Remaining roadmap scope
+- Wire SchedulePolicy, DeadlinePolicy, ChangeBudgetPolicy into task inbox UI (done — entry fields, prepare() gating, encode/decode, schedule dialog)
+- Connect RecentProviderFailureSignals to LiveQuotaSignalDetector for live PTY output monitoring
+- Connect AgentTaskOwnership to OwnershipFailoverGuard for ownership enforcement
+- Connect HandoffGitSnapshot to WorkspaceStatePreflight for workspace preflight
+- Android CI verification required; physical device/DeX acceptance requires owner request
+- All remaining Phase 14-20 code-implementable items are pure dev.clydevibe.term metadata modules

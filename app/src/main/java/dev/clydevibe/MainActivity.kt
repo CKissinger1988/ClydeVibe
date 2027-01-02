@@ -102,11 +102,15 @@ import dev.clydevibe.term.CheckpointCommittedTree
 import dev.clydevibe.term.CheckpointRecoveryDrill
 import dev.clydevibe.term.LiveQuotaSignalDetector
 import dev.clydevibe.term.SourceSessionEvidence
+import dev.clydevibe.term.QuotaReviewWatch
 import dev.clydevibe.term.OptInRetryPolicy
 import dev.clydevibe.term.OwnershipFailoverGuard
 import dev.clydevibe.term.WorkspaceStatePreflight
 import dev.clydevibe.term.WorkspaceUxPolicy
 import dev.clydevibe.term.TaskTimeSummary
+import dev.clydevibe.term.SchedulePolicy
+import dev.clydevibe.term.DeadlinePolicy
+import dev.clydevibe.term.ChangeBudgetPolicy
 import dev.clydevibe.term.TaskIntake
 import dev.clydevibe.term.TaskReadiness
 import dev.clydevibe.term.TaskInboxStore
@@ -185,6 +189,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private lateinit var statusDot: TextView
     private lateinit var statusLabel: TextView
     private lateinit var statusGrid: TextView
+    private lateinit var quotaWatchAction: TextView
+    private var quotaWatchSource: TerminalSession? = null
+    private var quotaWatch: QuotaReviewWatch.Watch? = null
+    private var quotaWatchForeground = false
+    private var quotaWatchOffered = false
+    private var quotaWatchLastCheckElapsed = 0L
+    private val quotaWatchTick = Runnable { refreshQuotaWatch() }
     private lateinit var overlay: LinearLayout
     private lateinit var gitSidebar: GitSidebar
     private lateinit var overlayStage: TextView
@@ -1114,10 +1125,13 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
 
     override fun onResume() {
         super.onResume()
+        quotaWatchForeground = true
         HeyClydeWakeService.register(this, heyClydeReceiver)
     }
 
     override fun onPause() {
+        quotaWatchForeground = false
+        clearQuotaWatch()
         localDictation.cancel()
         try { unregisterReceiver(heyClydeReceiver) } catch (_: IllegalArgumentException) {}
         super.onPause()
@@ -1445,6 +1459,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     }
 
     override fun onDestroy() {
+        clearQuotaWatch()
         externalReviewDialog?.setOnDismissListener(null)
         externalReviewDialog?.dismiss()
         externalReviewDialog = null
@@ -1905,6 +1920,17 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         }
         statusBar.addView(statusDot)
         statusBar.addView(statusLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        quotaWatchAction = TextView(this).apply {
+            textSize = 11f
+            setTextColor(0xFFE3B45B.toInt())
+            setPadding((8 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isClickable = true
+            visibility = View.GONE
+            setOnClickListener { handleQuotaWatchAction() }
+        }
+        statusBar.addView(quotaWatchAction)
         statusBar.addView(statusGrid)
         extraKeys = ExtraKeysView(this, termView)
         refreshExtraKeys()
@@ -4710,6 +4736,91 @@ jobs:
         })
     }
 
+    private fun clearQuotaWatch() {
+        quotaWatch = null
+        quotaWatchSource = null
+        quotaWatchOffered = false
+        quotaWatchLastCheckElapsed = 0L
+        if (::quotaWatchAction.isInitialized) {
+            quotaWatchAction.removeCallbacks(quotaWatchTick)
+            quotaWatchAction.visibility = View.GONE
+        }
+    }
+
+    private fun quotaWatchIdentity(source: TerminalSession): String =
+        "pty:${source.id}:${source.startedAtMs}"
+
+    private fun armQuotaReviewWatch(source: TerminalSession) {
+        val svc = service ?: return
+        val paused = handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false)
+        val state = svc.ownershipFailoverState(source, paused)
+        val revisionId = AgentTaskIdentity.create(svc.stableSessionProfileId(source), source.taskUpdatedAtMs)
+        if (!quotaWatchForeground || state == null || !OwnershipFailoverGuard.check(state).failoverAllowed ||
+            source.kind == SessionKind.SHELL || !::quotaWatchAction.isInitialized) {
+            Toast.makeText(this, "Claim the running agent task before watching for quota.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Watch for quota limits?")
+            .setMessage("For five minutes while this screen remains active, watch this exact task and terminal for fresh quota evidence. If an eligible alternate is available, the footer offers a review action. No prompt, command or new agent starts automatically.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Watch once") { _, _ ->
+                if (AgentTaskIdentity.create(service?.stableSessionProfileId(source), source.taskUpdatedAtMs) != revisionId ||
+                    !quotaWatchForeground) return@setPositiveButton
+                clearQuotaWatch()
+                quotaWatch = QuotaReviewWatch.arm(revisionId, quotaWatchIdentity(source),
+                    System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime())
+                quotaWatchSource = source
+                refreshQuotaWatch()
+            }.show()
+    }
+
+    private fun evaluateQuotaWatch(): QuotaReviewWatch.Evaluation? {
+        val watch = quotaWatch ?: return null
+        val source = quotaWatchSource ?: return null
+        val now = System.currentTimeMillis()
+        val paused = handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false)
+        val svc = service
+        val state = svc?.ownershipFailoverState(source, paused, now)
+        val activeClaim = state?.let(OwnershipFailoverGuard::check)?.failoverAllowed == true
+        val lineage = svc?.taskLineageId(source)
+        return QuotaReviewWatch.evaluate(watch,
+            AgentTaskIdentity.create(svc?.stableSessionProfileId(source), source.taskUpdatedAtMs),
+            quotaWatchIdentity(source), now, android.os.SystemClock.elapsedRealtime(),
+            source.taskUpdatedAtMs, source.startedAtMs, quotaWatchForeground, paused, activeClaim,
+            source.failureSignalForReview(now),
+            lineage != null && handoffTargets(source.kind, lineage, now, source.workspaceName).isNotEmpty())
+    }
+
+    private fun refreshQuotaWatch() {
+        quotaWatchLastCheckElapsed = android.os.SystemClock.elapsedRealtime()
+        val result = evaluateQuotaWatch()
+        if (result == null || result.status == QuotaReviewWatch.Status.DISARMED) {
+            clearQuotaWatch()
+            return
+        }
+        // Keep the arm until the owner selects the offer; every tap revalidates fresh evidence.
+        quotaWatch = result.watch
+        if (::quotaWatchAction.isInitialized) {
+            val ready = result.status == QuotaReviewWatch.Status.READY
+            quotaWatchOffered = ready
+            quotaWatchAction.text = if (ready) "Review quota" else "Cancel watch"
+            quotaWatchAction.contentDescription = if (ready) "Review alternate after quota evidence" else "Cancel foreground quota watch"
+            quotaWatchAction.tooltipText = result.reason
+            quotaWatchAction.visibility = View.VISIBLE
+            quotaWatchAction.removeCallbacks(quotaWatchTick)
+            quotaWatchAction.postDelayed(quotaWatchTick, 15_000L)
+        }
+    }
+
+    private fun handleQuotaWatchAction() {
+        val offered = quotaWatchOffered
+        val result = if (offered) evaluateQuotaWatch() else null
+        val source = quotaWatchSource
+        clearQuotaWatch()
+        if (offered && result?.status == QuotaReviewWatch.Status.READY && source != null) reviewAgentHandoff(source)
+        else if (offered) Toast.makeText(this, "Quota review is no longer available. Watch again if needed.", Toast.LENGTH_SHORT).show()
+    }
+
     private fun reviewAgentHandoff(source: TerminalSession) {
         val title = source.taskTitle ?: return
         val revision = source.taskUpdatedAtMs
@@ -4830,12 +4941,27 @@ jobs:
                             return@initial
                         }
                         val activeOwners = service?.activeTaskOwners(lineageId).orEmpty()
+                        val ownershipEvidence = service?.ownershipFailoverState(source,
+                            handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false))
+                        val ownershipCheck = ownershipEvidence?.let(OwnershipFailoverGuard::check)
+                        val ownershipText = when {
+                            ownershipCheck?.failoverAllowed == true -> "Single current tracked source claim observed. Does not prove CLI work has stopped."
+                            ownershipEvidence?.hasCompetingClaims == true -> "Competing tracked claims require review."
+                            ownershipEvidence?.ownerPausedFailover == true -> "Owner paused failover."
+                            ownershipEvidence?.legacyConflictUnresolved == true -> "An unavailable in-progress claim requires review."
+                            else -> "No verified active source claim; automatic continuation is not ready."
+                        }
                         fun activeWorkspaceSessions() = service?.sessions.orEmpty()
                             .filter { it.workspaceName == workspace && it.isRunning && !it.userClosed }
                             .map { it.id }.toSet()
                         val activeWorkspace = activeWorkspaceSessions()
-                        val previousSnapshot = ProviderFailoverState.checkpointForTask(
-                            handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), taskId)?.snapshot
+                        val previousRecord = ProviderFailoverState.checkpointForTask(
+                            handoffPreferences.getString(ProviderFailoverState.KEY_CHECKPOINT, null), taskId)
+                        val previousSnapshot = previousRecord?.snapshot
+                        val workspaceEvidence = WorkspaceStatePreflight.evaluateObserved(
+                            snapshot?.let { WorkspaceStatePreflight.ObservedSnapshot(it, previewNowMs) },
+                            previousRecord?.let { record -> record.snapshot?.let { WorkspaceStatePreflight.ObservedSnapshot(it, record.savedAtMs) } },
+                            activeWorkspace.size, checkpoint.savedAtMs, System.currentTimeMillis())
                         // Persist redacted checkpoint for this task so review survives interruption.
                         saveHandoffCheckpoint(lineageId, source.kind, checkpoint,
                             ProviderFailoverState.decodeAttempted(handoffPreferences.getString(ProviderFailoverState.KEY_ATTEMPTED, null), lineageId), snapshot)
@@ -4848,6 +4974,7 @@ jobs:
                             .setMessage("$previewText\n\nGit preflight (configured directory):\n" +
                                 (snapshot?.describe() ?: "Unavailable; no Git state verified. Proceed only after your own review.") +
                                 (if (previousSnapshot != null && previousSnapshot != snapshot) "\nChanged or unavailable since the retained checkpoint." else "") +
+                                "\nResume readiness (advisory): ${workspaceEvidence.reason}\nOwnership: $ownershipText" +
                                 "\nActive tracked owners: ${activeOwners.size}; running sessions in workspace: ${activeWorkspace.size}. Verify stopped work before continuing." +
                                 "\nUntracked contents, submodule internals and native CLI commands are not attested.\n\nThe original session stays unchanged. The new task will be marked Needs review, with this redacted checkpoint available privately. No prompt or command is sent automatically.")
                             .setNegativeButton("Edit", null)
@@ -5582,6 +5709,125 @@ jobs:
         if (entry?.criteria?.isNotEmpty() == true) form.addView(TextView(this).apply {
             text = "Changing the task text clears prior criterion evidence and verdicts for review again."
         })
+        form.addView(TextView(this).apply {
+            text = "Scheduling (advisory; does not auto-run):"
+        })
+        val repeatOptions = listOf("None", "Daily", "Weekly", "Monthly")
+        val scheduleRepeat = Spinner(this).apply {
+            contentDescription = "Schedule repeat rule"
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, repeatOptions)
+            setSelection(entry?.schedulePolicy?.repeat?.let { when (it) {
+                SchedulePolicy.RepeatRule.DAILY -> 1
+                SchedulePolicy.RepeatRule.WEEKLY -> 2
+                SchedulePolicy.RepeatRule.MONTHLY -> 3
+                SchedulePolicy.RepeatRule.NONE -> 0
+            } } ?: 0)
+        }
+        val scheduleStart = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Start YYYY-MM-DDThh:mm:ss±hh:mm (blank = none)"
+            entry?.schedulePolicy?.startInstantMs?.let { setText(TaskWorkWindow.format(it)) }
+        }
+        val scheduleEnd = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "End YYYY-MM-DDThh:mm:ss±hh:mm (blank = none)"
+            entry?.schedulePolicy?.endInstantMs?.let { setText(TaskWorkWindow.format(it)) }
+        }
+        val scheduleDay = Spinner(this).apply {
+            contentDescription = "Schedule day of week"
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Daily (0)", "Mon (1)", "Tue (2)", "Wed (3)", "Thu (4)", "Fri (5)", "Sat (6)", "Sun (7)"))
+            setSelection(entry?.schedulePolicy?.dayOfWeek ?: 0)
+        }
+        val scheduleDesc = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Schedule description (optional)"
+            setText(entry?.schedulePolicy?.description.orEmpty())
+        }
+        form.addView(scheduleRepeat)
+        form.addView(scheduleStart)
+        form.addView(scheduleEnd)
+        form.addView(scheduleDay)
+        form.addView(scheduleDesc)
+        form.addView(TextView(this).apply {
+            text = "Deadline (advisory; owner review only):"
+        })
+        val deadlineInstant = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Deadline YYYY-MM-DDThh:mm:ss±hh:mm (blank = none)"
+            entry?.deadlinePolicy?.deadlineInstantMs?.let { setText(TaskWorkWindow.format(it)) }
+        }
+        val deadlineDesc = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Deadline description (optional)"
+            setText(entry?.deadlinePolicy?.description.orEmpty())
+        }
+        val deadlinePriority = Spinner(this).apply {
+            contentDescription = "Deadline priority agent kind"
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                SessionKind.entries.map { it.displayName })
+            setSelection(entry?.deadlinePolicy?.priority?.let { SessionKind.entries.indexOf(it) } ?: 0)
+        }
+        val deadlineBlocked = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Blocked at ms (blank = not blocked)"
+            entry?.deadlinePolicy?.blockedAtMs?.let { setText(it.toString()) }
+        }
+        form.addView(deadlineInstant)
+        form.addView(deadlineDesc)
+        form.addView(deadlinePriority)
+        form.addView(deadlineBlocked)
+        form.addView(TextView(this).apply {
+            text = "Change budget (advisory; owner review only):"
+        })
+        val budgetCategory = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Category e.g. files/lines/protected-paths"
+            setText(entry?.changeBudget?.category.orEmpty())
+        }
+        val budgetLimit = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "Limit count"
+            setText(entry?.changeBudget?.limit.toString().orEmpty())
+        }
+        val budgetCurrent = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "Current count"
+            setText(entry?.changeBudget?.currentCount.toString().orEmpty())
+        }
+        val budgetPeriod = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Period reset epoch ms"
+            setText(entry?.changeBudget?.periodInstantMs.toString().orEmpty())
+        }
+        val budgetDesc = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Budget description (optional)"
+            setText(entry?.changeBudget?.description.orEmpty())
+        }
+        val budgetEnabled = CheckBox(this).apply {
+            text = "Enabled"
+            isChecked = entry?.changeBudget?.isEnabled ?: true
+        }
+        form.addView(budgetCategory)
+        form.addView(budgetLimit)
+        form.addView(budgetCurrent)
+        form.addView(budgetPeriod)
+        form.addView(budgetDesc)
+        form.addView(budgetEnabled)
         val editor = AlertDialog.Builder(this).setTitle(if (entry == null) "New queued task" else "Edit queued task")
             .setView(form).setNegativeButton("Back") { _, _ -> showTaskInbox() }
             .setPositiveButton("Save", null).show()
@@ -5589,12 +5835,67 @@ jobs:
             val now = System.currentTimeMillis()
             val text = task.text.toString().trim()
             val selected = priorities[priority.selectedItemPosition]
-            val next = if (entry == null) TaskInbox.create(text, selected, now) else TaskInbox.edit(entry, text, selected, now)
-            if (next == null || !updateInbox(entry, next)) {
+            val base = if (entry == null) TaskInbox.create(text, selected, now) else TaskInbox.edit(entry, text, selected, now)
+            if (base == null) {
                 Toast.makeText(this, "Request not saved. Use up to 4,000 single-line characters without credentials; check queue capacity.", Toast.LENGTH_LONG).show()
             } else {
-                editor.dismiss()
-                showTaskInbox()
+                var updated = base
+                // Schedule policy
+                val repeatRule = when (scheduleRepeat.selectedItemPosition) {
+                    1 -> SchedulePolicy.RepeatRule.DAILY
+                    2 -> SchedulePolicy.RepeatRule.WEEKLY
+                    3 -> SchedulePolicy.RepeatRule.MONTHLY
+                    else -> SchedulePolicy.RepeatRule.NONE
+                }
+                val startMs = TaskWorkWindow.parse(scheduleStart.text.toString())
+                val endMs = TaskWorkWindow.parse(scheduleEnd.text.toString())
+                val scheduleDescText = scheduleDesc.text.toString().trim()
+                val scheduleDay = when (scheduleDay.selectedItemPosition) {
+                    1 -> 1; 2 -> 2; 3 -> 3; 4 -> 4; 5 -> 5; 6 -> 6; 7 -> 7; else -> 0
+                }
+                val scheduleWindow = if (startMs != null && endMs != null) {
+                    SchedulePolicy.WorkWindow(startMs, endMs, scheduleDay,
+                        scheduleDescText.takeIf { it.isNotEmpty() }, repeatRule)
+                } else null
+                updated = updated.copy(schedulePolicy = scheduleWindow, updatedAt = now)
+                // Deadline policy
+                val deadlineMs = TaskWorkWindow.parse(deadlineInstant.text.toString())
+                val deadlineDescText = deadlineDesc.text.toString().trim()
+                val deadlineKind = SessionKind.entries[deadlinePriority.selectedItemPosition]
+                val deadlineBlockedText = deadlineBlocked.text.toString().trim()
+                val deadlineBlockedMs = if (deadlineBlockedText.isNotBlank()) deadlineBlockedText.toLongOrNull() else null
+                val deadlinePolicy = if (deadlineMs != null && entry != null) {
+                    DeadlinePolicy.Deadline(entry.id, deadlineMs,
+                        deadlineKind.takeIf { it != SessionKind.SHELL }, deadlineDescText.takeIf { it.isNotEmpty() },
+                        deadlineBlockedMs)
+                } else null
+                updated = updated.copy(deadlinePolicy = deadlinePolicy, updatedAt = now)
+                // Change budget policy
+                val budgetCat = budgetCategory.text.toString().trim()
+                val budgetLimitText = budgetLimit.text.toString().trim()
+                val budgetCurrentText = budgetCurrent.text.toString().trim()
+                val budgetPeriodText = budgetPeriod.text.toString().trim()
+                val budgetDescText = budgetDesc.text.toString().trim()
+                val budgetPol = if (budgetCat.isNotBlank() && budgetLimitText.isNotBlank() &&
+                    budgetCurrentText.isNotBlank() && budgetPeriodText.isNotBlank()) {
+                    val limitVal = budgetLimitText.toIntOrNull() ?: -1
+                    val currentVal = budgetCurrentText.toIntOrNull() ?: -1
+                    val periodVal = budgetPeriodText.toLongOrNull() ?: -1L
+                    if (limitVal < 0 || currentVal < 0 || periodVal <= 0) null else
+                        ChangeBudgetPolicy.Limit(budgetCat, limitVal, budgetDescText.takeIf { it.isNotEmpty() },
+                            currentVal, periodVal, budgetEnabled.isChecked)
+                } else null
+                if (budgetPol == null && budgetCat.isNotEmpty()) {
+                    Toast.makeText(this, "Invalid change budget: category, limit, current count and period are required.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                updated = updated.copy(changeBudget = budgetPol, updatedAt = now)
+                if (!updateInbox(entry, updated)) {
+                    Toast.makeText(this, "Request not saved. Use up to 4,000 single-line characters without credentials; check queue capacity.", Toast.LENGTH_LONG).show()
+                } else {
+                    editor.dismiss()
+                    showTaskInbox()
+                }
             }
         }
     }
@@ -5837,18 +6138,66 @@ jobs:
         val earliest = field("Earliest preparation (inclusive)", entry.schedule.earliest)
         val latest = field("Window ends (exclusive)", entry.schedule.latest)
         val deadline = field("Deadline", entry.schedule.deadline)
+        panel.addView(TextView(this).apply { text = "Schedule policy (gates preparation when set):" })
+        val schedRepeat = Spinner(this).apply {
+            contentDescription = "Schedule repeat rule"
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("None", "Daily", "Weekly", "Monthly"))
+            setSelection(entry.schedulePolicy?.repeat?.let { when (it) {
+                SchedulePolicy.RepeatRule.DAILY -> 1
+                SchedulePolicy.RepeatRule.WEEKLY -> 2
+                SchedulePolicy.RepeatRule.MONTHLY -> 3
+                SchedulePolicy.RepeatRule.NONE -> 0
+            } } ?: 0)
+        }
+        panel.addView(schedRepeat)
+        val schedStart = field("Schedule start (inclusive)", entry.schedulePolicy?.startInstantMs)
+        val schedEnd = field("Schedule end (exclusive)", entry.schedulePolicy?.endInstantMs)
+        val schedDay = Spinner(this).apply {
+            contentDescription = "Schedule day of week"
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Daily (0)", "Mon (1)", "Tue (2)", "Wed (3)", "Thu (4)", "Fri (5)", "Sat (6)", "Sun (7)"))
+            setSelection(entry.schedulePolicy?.dayOfWeek ?: 0)
+        }
+        panel.addView(schedDay)
+        val schedDesc = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Schedule description (optional)"
+            setText(entry.schedulePolicy?.description.orEmpty())
+            panel.addView(this)
+        }
         val dialog = AlertDialog.Builder(this).setTitle("Work window and deadline")
             .setView(ScrollView(this).apply { addView(panel) })
             .setNegativeButton("Back") { _, _ -> showTaskInbox() }.setPositiveButton("Save", null).show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val fields = listOf(earliest, latest, deadline)
+            val fields = listOf(earliest, latest, deadline, schedStart, schedEnd)
             val parsed = fields.map { TaskWorkWindow.parse(it.text.toString()) }
             if (fields.indices.any { fields[it].text.isNotBlank() && parsed[it] == null }) {
                 Toast.makeText(this, "Use a valid date and time with a UTC offset.", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
+            val repeatRule = when (schedRepeat.selectedItemPosition) {
+                1 -> SchedulePolicy.RepeatRule.DAILY
+                2 -> SchedulePolicy.RepeatRule.WEEKLY
+                3 -> SchedulePolicy.RepeatRule.MONTHLY
+                else -> SchedulePolicy.RepeatRule.NONE
+            }
+            val dayOfWeek = when (schedDay.selectedItemPosition) {
+                1 -> 1; 2 -> 2; 3 -> 3; 4 -> 4; 5 -> 5; 6 -> 6; 7 -> 7; else -> 0
+            }
+            val scheduleWindow = if (parsed[3] != null && parsed[4] != null) {
+                val s = parsed[3]!!; val e = parsed[4]!!
+                if (e <= s) null else
+                    SchedulePolicy.WorkWindow(s, e, dayOfWeek,
+                        schedDesc.text.toString().trim().takeIf { it.isNotEmpty() }, repeatRule)
+            } else null
+            if (parsed[3] != null && parsed[4] != null && scheduleWindow == null) {
+                Toast.makeText(this, "Schedule end must follow start.", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
             val next = TaskInbox.changeSchedule(entry, TaskWorkWindow.Schedule(parsed[0], parsed[1], parsed[2]),
-                System.currentTimeMillis())
+                System.currentTimeMillis())?.copy(schedulePolicy = scheduleWindow, updatedAt = System.currentTimeMillis())
             if (next == null || !updateInbox(entry, next)) {
                 Toast.makeText(this, "Invalid window or task changed. End must follow start.", Toast.LENGTH_LONG).show()
             } else {
@@ -6729,6 +7078,19 @@ jobs:
                         appendLine("${entry.priority.name.lowercase()} · ${entry.state.name.lowercase()} · added ${AgentTaskHealth.labelAge(entry.createdAt, System.currentTimeMillis())}")
                         appendLine(entry.text)
                         entry.repeat?.let { appendLine("Repeat: ${it.name.lowercase()}") }
+                        entry.schedulePolicy?.let { sp ->
+                            appendLine("Schedule: ${TaskWorkWindow.format(sp.startInstantMs)}–${TaskWorkWindow.format(sp.endInstantMs)} · " +
+                                "repeat ${sp.repeat?.name?.lowercase() ?: "none"} · day ${sp.dayOfWeek} · ${sp.description.orEmpty()}")
+                        }
+                        entry.deadlinePolicy?.let { dp ->
+                            val eval = TaskInbox.deadlineEvaluation(entry, System.currentTimeMillis())
+                            appendLine("Deadline: ${TaskWorkWindow.format(dp.deadlineInstantMs)} · " +
+                                "${eval?.status?.name?.lowercase()?.replace('_', ' ') ?: "n/a"} · ${dp.description.orEmpty()}")
+                        }
+                        entry.changeBudget?.let { cb ->
+                            val result = TaskInbox.changeBudgetEvaluation(listOf(cb), System.currentTimeMillis())
+                            appendLine("Budget: ${cb.category} ${cb.currentCount}/${cb.limit} · ${if (result.withinBudget) "within" else "EXCEEDED"} · ${cb.description.orEmpty()}")
+                        }
                         val timing = TaskWorkWindow.review(entry.schedule, entry.updatedAt, System.currentTimeMillis(),
                             blockers.isNotEmpty(), entry.state == TaskInbox.State.COMPLETE)
                         timingSummary(entry, timing).takeIf { it.isNotBlank() }?.let { appendLine(it) }
@@ -7149,7 +7511,7 @@ jobs:
                     val now = System.currentTimeMillis()
                     val guard = OwnershipFailoverGuard.check(OwnershipFailoverGuard.OwnershipState(
                         "simulation", claimed.isChecked, now.takeIf { claimed.isChecked },
-                        competing.isChecked, paused.isChecked, false))
+                        competing.isChecked, paused.isChecked, false, "synthetic-source"))
                     val retry = OptInRetryPolicy.evaluate(OptInRetryPolicy.RetryConfig(enabled = retryEnabled.isChecked),
                         result.failure, attempts.selectedItemPosition + 1,
                         if (cooling.isChecked) now else 0L, now)
@@ -7607,6 +7969,8 @@ jobs:
                         menu.menu.add("Review with another agent").isEnabled = target.taskTitle != null &&
                             !target.userClosed && target.taskState != AgentTaskState.COMPLETE &&
                             service?.taskLineageId(target)?.let { handoffTargets(target.kind, it, workspace = target.workspaceName).isNotEmpty() } == true
+                        menu.menu.add("Watch task quota once").isEnabled = target.taskTitle != null &&
+                            target.kind != SessionKind.SHELL && target.isRunning && target.taskState == AgentTaskState.IN_PROGRESS
                         menu.menu.add("View saved checkpoint").isEnabled = target.taskTitle != null
                         menu.menu.add("Update task state").isEnabled = target.taskTitle != null
                         menu.menu.add("Claim task").isEnabled = target.taskTitle != null &&
@@ -7652,6 +8016,11 @@ jobs:
                                 "Review with another agent" -> {
                                     dialog?.dismiss()
                                     reviewAgentHandoff(target)
+                                    true
+                                }
+                                "Watch task quota once" -> {
+                                    dialog?.dismiss()
+                                    armQuotaReviewWatch(target)
                                     true
                                 }
                                 "Set / edit task" -> {
@@ -8750,6 +9119,7 @@ jobs:
             updateStatusBar()
         }
         if (s === splitSession) splitTerminalView?.onSessionChanged()
+        if (s === quotaWatchSource && android.os.SystemClock.elapsedRealtime() - quotaWatchLastCheckElapsed >= 500L) refreshQuotaWatch()
     }
 
     override fun onSessionTitle(s: TerminalSession) {
@@ -8772,6 +9142,7 @@ jobs:
     override fun onSessionOpenUrl(s: TerminalSession, url: String) = confirmOpenUrl(url)
 
     override fun onSessionFinished(s: TerminalSession, exitCode: Int) {
+        if (s === quotaWatchSource) clearQuotaWatch()
         if (s === splitSession) setSplitTerminalSession(null)
         finishGitOperation(s, exitCode)
         if (env.speakAgentCompletions && isAgentSession(s)) {

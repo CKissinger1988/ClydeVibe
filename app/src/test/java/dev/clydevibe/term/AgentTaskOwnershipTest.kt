@@ -34,4 +34,35 @@ class AgentTaskOwnershipTest {
         assertFalse(AgentTaskOwnership.canClaim(listOf(a,b), "first", lineage, true))
         assertFalse(AgentTaskOwnership.canClaim(listOf(a,b), "second", lineage, true))
     }
+
+    @Test fun failoverEvidenceBindsCurrentTrackedClaimAndCompetitors() {
+        val assignments = listOf(assignment("first", AgentTaskState.IN_PROGRESS),
+            assignment("second", AgentTaskState.IN_PROGRESS))
+        val state = AgentTaskOwnership.failoverState("first", lineage, 100L, 200L, assignments, true)!!
+        assertEquals("first", state.sourceProfileId)
+        assertEquals(lineage, state.lineageId)
+        assertEquals(100L, state.claimAtMs)
+        assertTrue(state.hasCompetingClaims)
+        assertTrue(state.ownerPausedFailover)
+        assertFalse(OwnershipFailoverGuard.check(state).failoverAllowed)
+    }
+
+    @Test fun failoverEvidenceRejectsMissingFutureAndUntrackedClaims() {
+        val owner = assignment("first", AgentTaskState.IN_PROGRESS)
+        assertNull(AgentTaskOwnership.failoverState("first", lineage, null, 200L, listOf(owner), false))
+        assertNull(AgentTaskOwnership.failoverState("first", lineage, 201L, 200L, listOf(owner), false))
+        assertNull(AgentTaskOwnership.failoverState("first", lineage, 100L, 200L, emptyList(), false))
+        assertNull(AgentTaskOwnership.failoverState("other", lineage, 100L, 200L, listOf(owner), false))
+        assertNull(AgentTaskOwnership.failoverState("first", lineage, 100L, 200L, listOf(owner, owner), false))
+    }
+
+    @Test fun unavailableInProgressClaimRequiresReview() {
+        val lineage = AgentTaskIdentity.create("first", 100L)!!
+        val active = AgentTaskOwnership.Assignment("first", lineage, AgentTaskState.IN_PROGRESS, true)
+        val unavailable = AgentTaskOwnership.Assignment("second", lineage, AgentTaskState.IN_PROGRESS, false)
+        val evidence = AgentTaskOwnership.failoverState("first", lineage, 100L, 200L,
+            listOf(active, unavailable), false)!!
+        assertTrue(evidence.legacyConflictUnresolved)
+        assertFalse(OwnershipFailoverGuard.check(evidence).failoverAllowed)
+    }
 }

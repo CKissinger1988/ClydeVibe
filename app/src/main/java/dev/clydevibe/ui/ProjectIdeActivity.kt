@@ -1488,6 +1488,11 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
             }
 
             override fun onFinished(exitCode: Int?, error: String?) {
+                if (action == "instrument" && actionEpoch == deviceActionEpoch && arguments.size == 2) {
+                    WorkflowReviewTrigger.instrumentationEvent(output.toString(), exitCode, error)?.let { outcome ->
+                        recordWorkflowTaskEvent("instrumentation", outcome, null, standalone = true)
+                    }
+                }
                 if (!error.isNullOrBlank()) output.append("\n").append(error)
                 val captured = when (action) {
                     "smoke" -> captureSmoke?.let {
@@ -6499,8 +6504,9 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
         }, taskHistory.indexOf(entry))
 
     private fun reviewBuildSnapshot(entry: TaskHistoryEntry) {
-        val before = IdeBuildEnvironmentSnapshot.from(entry.id, entry.startedAt, entry.environment, entry.buildSnapshotReviewed)
-        val after = IdeBuildEnvironmentSnapshot.from(entry.id, entry.startedAt, entry.environmentAfter)
+        val outcome = IdeBuildEnvironmentSnapshot.outcomeFor(entry.status, entry.exitCode)
+        val before = IdeBuildEnvironmentSnapshot.from(entry.id, entry.startedAt, entry.environment, entry.buildSnapshotReviewed, outcome)
+        val after = IdeBuildEnvironmentSnapshot.from(entry.id, entry.startedAt, entry.environmentAfter, runOutcome = outcome)
         if (before == null && after == null) {
             AlertDialog.Builder(this).setTitle("Build environment snapshot")
                 .setMessage("No usable observation was retained for this run. Enable tool capture before running a task, or use Tools to capture a later observation.")

@@ -67,4 +67,98 @@ class TaskInboxTest {
         assertTrue(imported.artifacts.isEmpty())
         assertNotEquals(task.id, imported.id)
     }
+
+    @Test fun schedulePolicyBlocksPreparationOutsideWorkWindow() {
+        val window = SchedulePolicy.WorkWindow(
+            startInstantMs = 2000L, endInstantMs = 3600000L,
+            dayOfWeek = 0, description = "Morning session", repeat = null)
+        val item = TaskInbox.create("Scheduled review", TaskInbox.Priority.NORMAL, 500)!!
+        val withSchedule = item.copy(schedulePolicy = window, updatedAt = 1500)
+        // Before window start: schedule policy blocks preparation
+        assertNull(TaskInbox.prepare(withSchedule, SessionKind.CODEX, 1500))
+        // Inside window: preparation allowed
+        val inside = TaskInbox.prepare(withSchedule, SessionKind.CODEX, 2500)!!
+        assertEquals(TaskInbox.State.PREPARING, inside.state)
+        // After exclusive end: blocked again by schedule policy
+        assertNull(TaskInbox.prepare(withSchedule, SessionKind.CODEX, 3600000L))
+    }
+
+    @Test fun schedulePolicyRoundTripsThroughEncodeDecode() {
+        val window = SchedulePolicy.WorkWindow(
+            startInstantMs = 1000L, endInstantMs = 7200000L,
+            dayOfWeek = 2, description = "Tuesday session", repeat = SchedulePolicy.RepeatRule.WEEKLY)
+        val item = TaskInbox.create("Weekly review", TaskInbox.Priority.HIGH, 500)!!
+        val withSchedule = item.copy(schedulePolicy = window, updatedAt = 2000)
+        val encoded = TaskInbox.encode(listOf(withSchedule))
+        val decodedList = TaskInbox.decode(encoded)
+        assertNotNull(decodedList)
+        assertEquals(1, decodedList!!.size)
+        val decoded = decodedList.single()
+        assertNotNull(decoded.schedulePolicy)
+        assertEquals(window.startInstantMs, decoded.schedulePolicy!!.startInstantMs)
+        assertEquals(window.endInstantMs, decoded.schedulePolicy!!.endInstantMs)
+        assertEquals(window.dayOfWeek, decoded.schedulePolicy!!.dayOfWeek)
+        assertEquals(window.description, decoded.schedulePolicy!!.description)
+        assertEquals(window.repeat, decoded.schedulePolicy!!.repeat)
+    }
+
+    @Test fun deadlinePolicyEvaluationIsAdvisoryAndRoundTrips() {
+        val deadline = DeadlinePolicy.Deadline(
+            taskRevisionId = "rev-1", deadlineInstantMs = 400000L,
+            priority = SessionKind.CODEX, description = "End of day review", blockedAtMs = null)
+        val item = TaskInbox.create("Deadline task", TaskInbox.Priority.NORMAL, 100)!!
+        val withDeadline = item.copy(deadlinePolicy = deadline, updatedAt = 400000)
+        // Advisory: preparation not blocked by deadline status
+        val prepared = TaskInbox.prepare(withDeadline, SessionKind.CODEX, 400000)!!
+        assertEquals(TaskInbox.State.PREPARING, prepared.state)
+        // Evaluation returns ON_TRACK when far from deadline
+        val eval = TaskInbox.deadlineEvaluation(prepared, 1000)!!
+        assertEquals(DeadlinePolicy.Status.ON_TRACK, eval.status)
+        assertFalse(eval.isPassed)
+        // Round trip preserves deadline policy
+        val encoded = TaskInbox.encode(listOf(prepared))
+        val decodedList = TaskInbox.decode(encoded)
+        assertNotNull(decodedList)
+        assertEquals(1, decodedList!!.size)
+        val decoded = decodedList.single()
+        assertNotNull(decoded.deadlinePolicy)
+        assertEquals(deadline.taskRevisionId, decoded.deadlinePolicy!!.taskRevisionId)
+        assertEquals(deadline.deadlineInstantMs, decoded.deadlinePolicy!!.deadlineInstantMs)
+        assertEquals(deadline.priority, decoded.deadlinePolicy!!.priority)
+        assertEquals(deadline.description, decoded.deadlinePolicy!!.description)
+    }
+
+    @Test fun changeBudgetEvaluationReportsExceededLimits() {
+        val limits = listOf(
+            ChangeBudgetPolicy.Limit("files", 5, null, 3, 20000),
+            ChangeBudgetPolicy.Limit("lines", 100, null, 150, 20000))
+        val result = TaskInbox.changeBudgetEvaluation(limits, 10000)
+        assertFalse(result.withinBudget)
+        assertTrue(result.exceededLimits.any { it.contains("lines") })
+        assertFalse(result.exceededLimits.any { it.contains("files") })
+        val within = TaskInbox.changeBudgetEvaluation(
+            listOf(ChangeBudgetPolicy.Limit("files", 5, null, 3, 20000)), 10000)
+        assertTrue(within.withinBudget)
+        assertTrue(within.exceededLimits.isEmpty())
+    }
+
+    @Test fun changeBudgetRoundTripsThroughEncodeDecode() {
+        val budget = ChangeBudgetPolicy.Limit(
+            category = "lines", limit = 200, description = "Recipe step budget",
+            currentCount = 50, periodInstantMs = 30000, isEnabled = true)
+        val item = TaskInbox.create("Budget task", TaskInbox.Priority.NORMAL, 100)!!
+        val withBudget = item.copy(changeBudget = budget, updatedAt = 31000)
+        val encoded = TaskInbox.encode(listOf(withBudget))
+        val decodedList = TaskInbox.decode(encoded)
+        assertNotNull(decodedList)
+        assertEquals(1, decodedList!!.size)
+        val decoded = decodedList.single()
+        assertNotNull(decoded.changeBudget)
+        assertEquals(budget.category, decoded.changeBudget!!.category)
+        assertEquals(budget.limit, decoded.changeBudget!!.limit)
+        assertEquals(budget.currentCount, decoded.changeBudget!!.currentCount)
+        assertEquals(budget.periodInstantMs, decoded.changeBudget!!.periodInstantMs)
+        assertEquals(budget.isEnabled, decoded.changeBudget!!.isEnabled)
+        assertEquals(budget.description, decoded.changeBudget!!.description)
+    }
 }

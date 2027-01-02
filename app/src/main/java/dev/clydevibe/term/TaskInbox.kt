@@ -27,6 +27,9 @@ internal object TaskInbox {
         val artifacts: List<TaskArtifactReceipt.Receipt> = emptyList(),
         val template: TaskTemplates.Progress? = null,
         val requirePrerequisiteArtifacts: Boolean = false,
+        val schedulePolicy: SchedulePolicy.WorkWindow? = null,
+        val deadlinePolicy: DeadlinePolicy.Deadline? = null,
+        val changeBudget: ChangeBudgetPolicy.Limit? = null,
     )
 
     private fun validId(value: String?) = value != null && runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
@@ -44,7 +47,13 @@ internal object TaskInbox {
             IndependentReview.valid(review) && review.at in entry.createdAt..entry.updatedAt &&
                 (entry.criteria.any { it.evidence?.digest == review.fingerprint } ||
                     entry.artifacts.any { it.digest == review.fingerprint })
-        } && (entry.repeat == null || entry.schedule.earliest != null) && validText(entry.text) &&
+        } && (entry.repeat == null || entry.schedule.earliest != null) &&
+        (entry.schedulePolicy == null || entry.schedulePolicy.startInstantMs > 0L &&
+            entry.schedulePolicy.endInstantMs > entry.schedulePolicy.startInstantMs) &&
+        (entry.deadlinePolicy == null || entry.deadlinePolicy.deadlineInstantMs > 0L) &&
+        (entry.changeBudget == null || entry.changeBudget.periodInstantMs > 0L &&
+            entry.changeBudget.limit >= 0 && entry.changeBudget.currentCount >= 0) &&
+        validText(entry.text) &&
         TaskAcceptance.validAll(entry.criteria, entry.evidenceProject) && TaskWorkWindow.valid(entry.schedule) &&
         TaskDecisionLog.validAll(entry.decisions, entry.createdAt, entry.updatedAt) &&
         TaskOverrideHistory.validAll(entry.overrideHistory, entry.createdAt, entry.updatedAt, entry.lastOverride, entry.lastWindowOverride) &&
@@ -246,6 +255,10 @@ internal object TaskInbox {
         if (timing.window == TaskWorkWindow.Window.CLOCK_INVALID) return null
         if (timingReview != null && timingReview != timing) return null
         if (timingReview == null && (entry.schedule != TaskWorkWindow.Schedule() || timing.stale)) return null
+        if (entry.schedulePolicy != null) {
+            val scheduleEval = SchedulePolicy.evaluateStart(entry.schedulePolicy, now)
+            if (!scheduleEval.allowed) return null
+        }
         val outside = timing.window != TaskWorkWindow.Window.OPEN
         if (outside && (windowReason == null || windowReason.length > 500 || !validText(windowReason))) return null
         if (!outside && windowReason != null) return null
@@ -264,6 +277,14 @@ internal object TaskInbox {
             updatedAt = at, lastOverride = decision ?: entry.lastOverride,
             lastWindowOverride = windowDecision ?: entry.lastWindowOverride, overrideHistory = history).takeIf(::valid)
     }
+
+    /** Advisory deadline evaluation for an entry with a DeadlinePolicy.Deadline. Does not block preparation. */
+    fun deadlineEvaluation(entry: Entry, now: Long): DeadlinePolicy.Evaluation? =
+        entry.deadlinePolicy?.let { DeadlinePolicy.evaluate(it, now) }
+
+    /** Evaluates change budget limits. Returns withinBudget=false when any enabled limit is exceeded. */
+    fun changeBudgetEvaluation(limits: List<ChangeBudgetPolicy.Limit>, now: Long): ChangeBudgetPolicy.Result =
+        ChangeBudgetPolicy.evaluate(limits, now)
 
     fun receipt(entry: Entry, attempt: String, delivered: Boolean, now: Long): Entry? =
         if (entry.state == State.PREPARING && entry.attempt == attempt)
@@ -301,6 +322,28 @@ internal object TaskInbox {
                 .also { row -> it.lastOverride?.let { decision ->
                     row.put("lastOverride", JSONObject().put("at", decision.atMs).put("attempt", decision.attempt)
                         .put("blocked", JSONArray(decision.blocked.toList().sorted())).put("reason", decision.reason))
+                } }
+                .also { row -> it.schedulePolicy?.let { policy ->
+                    val sp = JSONObject().put("start", policy.startInstantMs)
+                        .put("end", policy.endInstantMs).put("dayOfWeek", policy.dayOfWeek)
+                        .put("repeat", policy.repeat?.name ?: "NONE")
+                    policy.description?.let { sp.put("description", it) }
+                    row.put("schedulePolicy", sp)
+                } }
+                .also { row -> it.deadlinePolicy?.let { deadline ->
+                    val dp = JSONObject().put("revision", deadline.taskRevisionId)
+                        .put("deadline", deadline.deadlineInstantMs)
+                    deadline.priority?.let { dp.put("priority", it.name) }
+                    deadline.description?.let { dp.put("description", it) }
+                    deadline.blockedAtMs?.let { dp.put("blockedAtMs", it) }
+                    row.put("deadlinePolicy", dp)
+                } }
+                .also { row -> it.changeBudget?.let { budget ->
+                    val cb = JSONObject().put("category", budget.category)
+                        .put("limit", budget.limit).put("current", budget.currentCount)
+                        .put("period", budget.periodInstantMs).put("enabled", budget.isEnabled)
+                    budget.description?.let { cb.put("description", it) }
+                    row.put("changeBudget", cb)
                 } })
         }
         return rows.toString().also { require(it.length <= MAX_STORAGE) }
@@ -358,7 +401,32 @@ internal object TaskInbox {
                     if (row.has("requirePrerequisiteArtifacts")) {
                         require(row.get("requirePrerequisiteArtifacts") is Boolean)
                         row.getBoolean("requirePrerequisiteArtifacts")
-                    } else false).let { entry ->
+                    } else false,
+                    if (row.has("schedulePolicy")) row.getJSONObject("schedulePolicy").let { sp ->
+                        SchedulePolicy.WorkWindow(
+                            startInstantMs = sp.getLong("start"),
+                            endInstantMs = sp.getLong("end"),
+                            dayOfWeek = sp.getInt("dayOfWeek"),
+                            description = sp.optString("description", "").takeIf { it.isNotEmpty() },
+                            repeat = SchedulePolicy.RepeatRule.valueOf(sp.getString("repeat")))
+                    } else null,
+                    if (row.has("deadlinePolicy")) row.getJSONObject("deadlinePolicy").let { dp ->
+                        DeadlinePolicy.Deadline(
+                            taskRevisionId = dp.getString("revision"),
+                            deadlineInstantMs = dp.getLong("deadline"),
+                            priority = dp.optString("priority", "").takeIf { it.isNotEmpty() }?.let { SessionKind.valueOf(it) },
+                            description = dp.optString("description", "").takeIf { it.isNotEmpty() },
+                            blockedAtMs = dp.optLong("blockedAtMs", -1).takeIf { it > 0 })
+                    } else null,
+                    if (row.has("changeBudget")) row.getJSONObject("changeBudget").let { cb ->
+                        ChangeBudgetPolicy.Limit(
+                            category = cb.getString("category"),
+                            limit = cb.getInt("limit"),
+                            description = cb.optString("description", "").takeIf { it.isNotEmpty() },
+                            currentCount = cb.getInt("current"),
+                            periodInstantMs = cb.getLong("period"),
+                            isEnabled = cb.getBoolean("enabled"))
+                    } else null).let { entry ->
                     // Older records did not bind later approvals to a confirmed paste.
                     val progress = entry.template
                     if (entry.state != State.COMPLETE && progress != null &&

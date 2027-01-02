@@ -27,6 +27,19 @@ class BuildEnvironmentSnapshotTest {
         assertEquals(original, decoded)
     }
 
+    @Test fun missingOutcomeIsLegacyUnknownAndObservedOutcomeRoundTrips() {
+        val legacy = BuildEnvironmentSnapshot.encode(snapshot())!!.apply { remove("runOutcome") }
+        assertEquals(BuildEnvironmentSnapshot.RunOutcome.UNKNOWN,
+            BuildEnvironmentSnapshot.decode(legacy)!!.runOutcome)
+        for (outcome in BuildEnvironmentSnapshot.RunOutcome.values()) {
+            val decoded = BuildEnvironmentSnapshot.decode(BuildEnvironmentSnapshot.encode(
+                snapshot().copy(runOutcome = outcome))!!)!!
+            assertEquals(outcome, decoded.runOutcome)
+        }
+        val invalid = BuildEnvironmentSnapshot.encode(snapshot())!!.put("runOutcome", "DEPLOYED")
+        assertNull(BuildEnvironmentSnapshot.decode(invalid))
+    }
+
     @Test fun roundTripWithNullVersionsAndAbsentFlags() {
         val original = snapshot(
             tools = BuildEnvironmentSnapshot.tools.associateWith { null },
@@ -137,7 +150,8 @@ class BuildEnvironmentSnapshotTest {
     }
 
     @Test fun noSecretValueOrPathLeakageInEncodedSnapshot() {
-        val encoded = BuildEnvironmentSnapshot.encode(snapshot())!!.toString().lowercase()
+        val snapshotJson = BuildEnvironmentSnapshot.encode(snapshot())!!
+        val encoded = snapshotJson.toString().lowercase()
         // No env values or paths.
         assertFalse(encoded.contains("/usr"))
         assertFalse(encoded.contains("/opt"))
@@ -153,8 +167,8 @@ class BuildEnvironmentSnapshotTest {
         assertFalse(encoded.contains("stdout"))
         assertFalse(encoded.contains("stderr"))
         // Only bounded keys appear.
-        val keys = JSONObject(encoded).keys().asSequence().toSet()
-        assertTrue(keys.all { it in setOf("lineage", "tools", "target", "env", "evidence") })
+        val keys = snapshotJson.keys().asSequence().toSet()
+        assertEquals(setOf("lineage", "tools", "target", "env", "evidence", "runOutcome"), keys)
     }
 
     @Test fun snapshotDiffReportsOnlyChanges() {
