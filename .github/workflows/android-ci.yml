@@ -26,13 +26,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: "17"
+          problem-matcher: true
 
       - name: Locate Android SDK
         shell: bash
@@ -70,14 +71,14 @@ jobs:
         run: sdkmanager --sdk_root="$ANDROID_HOME" "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.2.12479018"
 
       - name: Check out Termux PRoot source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           repository: termux/proot
           ref: 60df4f2af2497ca365502827ac1b43cbc459380c
           path: vendor/termux-proot
 
       - name: Check out static Android PRoot build support
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           repository: berilevi/proot-static
           ref: 6f8ebfd8e24887dfba64c3f2d7d5fe9dc059b60e
@@ -330,7 +331,7 @@ jobs:
           sudo chroot "$rootfs" /bin/sh /tmp/clydevibe-desktop-smoke.sh
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6.5.0
 
       - name: Configure persistent ClydeVibe test signing
         if: ${{ !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_stable == true) }}
@@ -506,7 +507,7 @@ jobs:
           fi
 
       - name: Upload release APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: clydevibe-apk
           path: app/build/outputs/apk/release/*.apk
@@ -515,7 +516,7 @@ jobs:
 
       - name: Publish signed ClydeVibe Alpha update
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/fix/')) && env.CV_TEST_SIGNED == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3.1.1
         with:
           tag_name: test-v${{ env.CV_VERSION }}
           name: ClydeVibe Alpha ${{ env.CV_VERSION }}
@@ -538,7 +539,7 @@ jobs:
 
       - name: Publish ClydeVibe GitHub release
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_stable == true && env.CV_RELEASE_SIGNED == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3.1.1
         with:
           tag_name: v${{ env.CV_VERSION }}
           name: ClydeVibe v${{ env.CV_VERSION }}

@@ -19,10 +19,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: 17
+          problem-matcher: true
 
       - name: Report signing configuration
         shell: bash
