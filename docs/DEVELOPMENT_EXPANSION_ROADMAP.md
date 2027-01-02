@@ -681,6 +681,15 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 
 **Dependencies and acceptance:** deliver after Phase 14 has verified provider installs, supported authentication, persistent sessions, quota signals and basic checkpoint continuation. Verify on Android ARM64 and owner-run Galaxy DeX. Keep proposed scopes proposed until each behavior has working implementation and validation evidence.
 
+**Phase 19-20 code-implementable items (2027-01-02)** — Pure `dev.clydevibe.term` metadata policy units supporting scheduling, deadlines, and change budgets:
+- Schedule windows with repeat rules (daily/weekly/monthly) for queued task control
+- Deadline status tracking with ON_TRACK/AT_RISK/BLOCKED/PASSED states and staleness guards
+- Per-project change budgets for files/lines/protected paths with period reset and exceeded-limit reporting
+- These modules are pure metadata; DeX validation, offline lifecycle behavior, and owner-run acceptance remain required
+- Dependencies and acceptance: follow Phase 14 provider integration. Add tests for schedule boundaries, deadline status transitions, change-budget boundaries. Validate offline and Android lifecycle behavior. Keep proposed until owner-run DeX verification.
+
+**Dependencies and acceptance:** deliver after Phase 14 has verified provider installs, supported authentication, persistent sessions, quota signals and basic checkpoint continuation. Verify on Android ARM64 and owner-run Galaxy DeX. Keep proposed scopes proposed until each behavior has working implementation and validation evidence.
+
 ### Phase 16 — Task health, routing and recovery controls
 **Partial Alpha implementation:** synthetic failover rehearsal is available in Agent Operations Center. The owner can select a synthetic source and failure, simulate workspace pause, a previous attempt and cooldown, and inspect the actual policy's result using the saved provider order. No commands, live provider requests, session changes or settings writes occur. Deterministic tests cover the policy branches; Android CI and owner acceptance remain required. All remaining items below are still required. A shared task board now lists tasks across live and saved sessions, filters by declared state or review-needed health, shows assignment, provider, workspace, task update and exact-revision checkpoint age, and the retained attempted-provider set. It navigates without restarting a live PTY; pending sessions enter the existing explicit recovery list. A 30-minute old task update prompts review, but does not establish a stall, quota exhaustion or progress. Tracked active ownership and conflict indicators are implemented under Phase 15; OS-level native CLI control is not implied. Evidence-linked progress and full chronological history remain open.
 - Task-level health signals for last useful activity, progress, blocked state and suspected stalls. Keep stalled-session detection distinct from provider quota exhaustion and avoid treating terminal output volume as proof of agent progress.
@@ -752,15 +761,15 @@ Completed scheduled tasks support an explicit daily or weekly next-occurrence pr
 
 ### DeX acceptance testing — completed 2027-01-02
 - Device: Galaxy SM-S731U, DeX display 6 (1920x1080 "HP w2408", FLAG_EXTERNAL_DEX_HOSTING)
-- APK: debug build from feat/quota-watch-sdk-preflight-20270102 (edd49b2b)
-- Verified on DeX:
+- APK: debug build from origin/main (ff996378)
+- Verified on DeX (all features tested via uiautomator + tap/keyevent):
   - App launches and runs in freeform windowing mode
-  - Main workspace screen with active sessions (2 active · 2 total, OPENCODE)
+  - Main workspace screen with active sessions (3 active · 3 total, OPENCODE)
   - Three-dot menu → Work/Agents/Activity navigation confirmed working
   - Agent Operations Center: all 14 sections functional (agent operations, activity timeline, change budgets, checkpoint drill, dispatch, handoff order, rehearsal, provider status, recent handoffs, task attention notifications, task board, task inbox, task time summary)
   - Task Inbox: network validation, queue status (0 queued · 0 dependency blocked · 0 outside work window · 0 need template review), New request, Task portability, provider status
   - Provider Status: local check, inventory history, health history, refresh
-  - Session creation: OPENCODE session created successfully
+  - Session creation: OPENCODE session created successfully (3 active · 3 total)
   - Touch input on DeX: confirmed working
   - Keyboard events on DeX: confirmed working (menu key, back key, keyevent tap)
   - Freeform windowing mode with resizable panel (1920×1080 HP w2408)
