@@ -991,3 +991,13 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - No CLI upgrades were applied: this session verified the app’s CI and build but did not inventory/upgrade every externally installed CLI, and changing shared device-wide toolchains requires a scoped dependency/version target.
 
 Next: investigate why the installed environment’s local provider check is unavailable; then take roadmap slices individually with focused tests and hardware/owner acceptance. Preserve the three local JVM failures and PTY abort as environment-specific open validation items unless reproduced under a supported environment.
+
+## Active roadmap continuation — provider-status diagnostics (2027-01-02)
+
+- Owner direction: continue implementing the full roadmap; keep this handoff and the roadmap current. Do not mark the roadmap complete while code, external-service, hardware, or owner-acceptance items remain.
+- Active slice: investigate the “Local check unavailable” result observed on the installed Alpha and improve bounded, privacy-safe distinction between runtime/runner failure, nonzero helper exit, output overflow, and invalid inventory response. Do not invoke provider CLIs, inspect credentials, or contact provider services.
+- CI for documentation commit `45e98cc2` is still in progress (run 53355959455). Avoid pushing another commit until it completes so its result is not cancelled.
+- Implemented `ProviderLocalStatus.inspect()` with bounded outcome categories and fixed user-safe messages; Provider Status now distinguishes runner errors, missing exit status, nonzero helper exit, excessive output, and malformed inventory without showing raw stderr, paths, or helper output.
+- `ProviderLocalStatusTest` focused run passed. `tools/test_provider_status.py` passed. Local full JVM run: 1,369 completed, 3 failed, 2 skipped; the same Termux-only failures in RemoteFileOrganization, RemoteTextEdit, and SnapshotRestorePreview remain. Debug and release builds both succeeded.
+- CI 53355959455 for `45e98cc2` completed successfully before this implementation. New application changes still need exact-commit Android CI. Physical installed-app result has not been rechecked; the original unavailable cause is still not established.
+- Next: review the final diff, commit/push the slice so exact Android CI can run, and update this handoff with its result. Then select the next roadmap item; do not treat provider diagnostics as resolving the runtime failure or completing other roadmap scope.

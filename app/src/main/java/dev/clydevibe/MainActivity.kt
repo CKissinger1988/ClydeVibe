@@ -7385,11 +7385,18 @@ jobs:
                     providerStatusRunner = null
                     runner.close()
                     refresh.isEnabled = true
-                    val inventory = if (exitCode == 0 && error == null && !overflow) ProviderLocalStatus.parse(output.toString()) else null
+                    val check = ProviderLocalStatus.inspect(output.toString(), exitCode, error, overflow)
                     val timestamp = java.text.DateFormat.getDateTimeInstance().format(java.util.Date())
-                    status.text = if (inventory == null) "Local check unavailable · $timestamp"
-                        else "Ubuntu architecture: ${inventory.machine} · $timestamp"
-                    if (inventory == null) return
+                    val inventory = when (check) {
+                        is ProviderLocalStatus.CheckResult.Available -> {
+                            status.text = "Ubuntu architecture: ${check.inventory.machine} · $timestamp"
+                            check.inventory
+                        }
+                        is ProviderLocalStatus.CheckResult.Unavailable -> {
+                            status.text = "${check.reason.message} · $timestamp"
+                            return
+                        }
+                    }
                     historyPrefs.edit().putString("observations", ProviderInventoryHistory.encode(
                         ProviderInventoryHistory.append(history(), inventory, System.currentTimeMillis()))).apply()
                     rows.addView(TextView(this@MainActivity).apply {

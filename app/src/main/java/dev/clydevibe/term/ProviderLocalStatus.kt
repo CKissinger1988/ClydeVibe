@@ -4,6 +4,17 @@ import dev.clydevibe.env.SessionKind
 
 /** A command/package inventory, not proof of authentication, online availability or native execution. */
 internal object ProviderLocalStatus {
+    enum class UnavailableReason(val message: String) {
+        RUNNER_ERROR("Local inventory command could not start or finish."),
+        MISSING_EXIT_STATUS("Local inventory command returned no exit status."),
+        NONZERO_EXIT("Local inventory command did not complete successfully."),
+        OUTPUT_TOO_LARGE("Local inventory output exceeded the safe size limit."),
+        INVALID_RESPONSE("Local inventory response was incomplete or invalid."),
+    }
+    sealed interface CheckResult {
+        data class Available(val inventory: Inventory) : CheckResult
+        data class Unavailable(val reason: UnavailableReason) : CheckResult
+    }
     enum class Architecture(val label: String) {
         MATCHING_ELF("ELF header matches environment"),
         MISMATCH("ELF architecture mismatch"),
@@ -13,6 +24,17 @@ internal object ProviderLocalStatus {
     data class Entry(val kind: SessionKind, val found: Boolean, val packageVersion: String?, val architecture: Architecture)
     data class Inventory(val machine: String, val entries: List<Entry>)
     private val version = Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.-]+)*")
+
+    /** Classifies only bounded local runner metadata; never exposes command output or error text. */
+    fun inspect(output: String, exitCode: Int?, error: String?, overflow: Boolean): CheckResult {
+        if (error != null) return CheckResult.Unavailable(UnavailableReason.RUNNER_ERROR)
+        if (exitCode == null) return CheckResult.Unavailable(UnavailableReason.MISSING_EXIT_STATUS)
+        if (exitCode != 0) return CheckResult.Unavailable(UnavailableReason.NONZERO_EXIT)
+        if (overflow) return CheckResult.Unavailable(UnavailableReason.OUTPUT_TOO_LARGE)
+        val inventory = parse(output)
+            ?: return CheckResult.Unavailable(UnavailableReason.INVALID_RESPONSE)
+        return CheckResult.Available(inventory)
+    }
 
     fun parse(output: String): Inventory? {
         if (output.length > 2048) return null
