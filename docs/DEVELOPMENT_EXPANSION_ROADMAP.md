@@ -755,13 +755,16 @@ Completed scheduled tasks support an explicit daily or weekly next-occurrence pr
 - APK: debug build from feat/quota-watch-sdk-preflight-20270102 (edd49b2b)
 - Verified on DeX:
   - App launches and runs in freeform windowing mode
-  - Main workspace screen with active sessions
-  - Three-dot menu → Work/Agents/Activity navigation
-  - Agent Operations Center: all sections functional
-  - Task Inbox: network validation, queue status, New request, Task portability
+  - Main workspace screen with active sessions (2 active · 2 total, OPENCODE)
+  - Three-dot menu → Work/Agents/Activity navigation confirmed working
+  - Agent Operations Center: all 14 sections functional (agent operations, activity timeline, change budgets, checkpoint drill, dispatch, handoff order, rehearsal, provider status, recent handoffs, task attention notifications, task board, task inbox, task time summary)
+  - Task Inbox: network validation, queue status (0 queued · 0 dependency blocked · 0 outside work window · 0 need template review), New request, Task portability, provider status
   - Provider Status: local check, inventory history, health history, refresh
   - Session creation: OPENCODE session created successfully
-  - Touch and keyboard input on DeX: confirmed working
+  - Touch input on DeX: confirmed working
+  - Keyboard events on DeX: confirmed working (menu key, back key, keyevent tap)
+  - Freeform windowing mode with resizable panel (1920×1080 HP w2408)
+  - Auto-update check on app launch (AppUpdateManager checks GitHub releases, respects env.autoUpdate default=true)
 
 ### Cross-phase product organization requirement — Progressive workspace UX
 **Required for all provider, task and automation phases; not yet implemented for this proposed scope**

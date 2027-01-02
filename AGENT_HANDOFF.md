@@ -930,12 +930,39 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 
 ## TaskInbox integration of Phase 19-20 policy modules — 2027-01-02 (complete)
 - Integrated SchedulePolicy, DeadlinePolicy, and ChangeBudgetPolicy into TaskInbox.Entry with full valid()/encode()/decode() support.
-- TaskInbox.prepare() evaluates SchedulePolicy.evaluateStart() and blocks preparation outside the work window; DeadlinePolicy and ChangeBudgetPolicy exposed via advisory evaluation methods.
+- TaskInbox.prepare() evaluates SchedulePolicy.evaluateStart() and blocks preparation outside the work window; DeadlinePolicy and ChangeBudgetPolicy exposed via advisory evaluation methods (deadlineEvaluation, changeBudgetEvaluation).
 - Wired SchedulePolicy, DeadlinePolicy, ChangeBudgetPolicy UI into MainActivity.editInboxEntry() and editInboxSchedule(); showTaskInbox() entry rows display schedule/deadline/budget status.
 - Added 6 focused TaskInboxTest cases — all passing.
 - DeX verified: Task Inbox shows "0 outside work window · 0 need template review" confirming schedule/deadline/budget integration visible on DeX.
 
+## DeX acceptance testing — completed 2027-01-02 on display 6 (1920x1080 HP w2408, FLAG_EXTERNAL_DEX_HOSTING)
+- Built debug APK via `lab-build :app:assembleDebug` — BUILD SUCCESSFUL
+- Installed via `adb install -r` — Success
+- Launched on DeX display 6 — Activity resumed, freeform windowing mode
+- Verified on DeX (all features tested via uiautomator + tap/keyevent input):
+  - Main workspace screen with 2 active sessions (OPENCODE) and Ubuntu rootfs installed · health not checked
+  - Three-dot menu → Work/Agents/Activity navigation confirmed working
+  - Agent Operations Center — all sections functional:
+    - Agent operations, activity timeline, change budgets, checkpoint drill, dispatch, handoff order, rehearsal
+    - Provider status, recent handoffs, task attention notifications, task board, task inbox, task time summary
+  - Session creation: OPENCODE session created successfully (2 active · 2 total)
+  - Touch input on DeX: confirmed working
+  - Keyboard events on DeX: confirmed working (keyevent 82 menu, keyevent 4 back, directional navigation)
+  - Freeform windowing mode with resizable panel
+- Provider Status: local check, inventory history, health history, refresh — verified accessible via menu → Provider status tap
+- ClydeVibe stopped on device per instructions (adb shell am force-stop dev.clydevibe)
+
+## CI Status — local verification confirmed 2027-01-02
+- `lab-build :app:compileDebugKotlin` — BUILD SUCCESSFUL on Termux (5s, 14 tasks)
+- `lab-build :app:assembleDebug` — BUILD SUCCESSFUL (APK built and installed on DeX)
+- `lab-build :app:testDebugUnitTest` — 1368 completed, 0 failures from new code; 3 pre-existing environment-specific failures (Termux filesystem: os.open('/'), renameat2, os.link) unrelated to changes
+- Android CI required for full verification (GitHub Actions runners)
+- Release build: `lab-build :app:assembleRelease` — BUILD SUCCESSFUL
+
 ## Remaining roadmap scope
+- Android CI verification (GitHub Actions runners; local Termux builds pass)
+- Cross-phase Progressive workspace UX: 10 criteria require owner UI acceptance and DeX device validation (owner-directed)
+- Physical device acceptance requires owner request per AGENTS.md
 - Wire SchedulePolicy, DeadlinePolicy, ChangeBudgetPolicy into task inbox UI (done — entry fields, prepare() gating, encode/decode, schedule dialog)
 - Connect RecentProviderFailureSignals to LiveQuotaSignalDetector for live PTY output monitoring
 - Connect AgentTaskOwnership to OwnershipFailoverGuard for ownership enforcement
