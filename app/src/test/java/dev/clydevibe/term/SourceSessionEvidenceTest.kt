@@ -93,4 +93,28 @@ class SourceSessionEvidenceTest {
         assertFalse(eval.hasEvidence)
         assertNull(eval.latestSlice)
     }
+
+    @Test fun transportEvidenceRequiresCurrentRevisionAndProcess() {
+        val old = SourceSessionEvidence.fromTransport("revision", "pty-1", 10_000, 5_000,
+            9_999, 10_000, 12_000)
+        assertTrue(old.isEmpty())
+        val startup = SourceSessionEvidence.fromTransport("revision", "pty-2", 5_000, 10_000,
+            10_000, 9_999, 12_000)
+        assertTrue(startup.isEmpty())
+        val fresh = SourceSessionEvidence.fromTransport("revision", "pty-2", 5_000, 10_000,
+            11_000, 11_999, 12_000)
+        assertEquals(2, fresh.size)
+        assertTrue(fresh.all { it.taskRevisionId == "revision" && it.sourceSessionId == "pty-2" })
+        assertEquals(SourceSessionEvidence.SignalType.PROVIDER_EXIT,
+            SourceSessionEvidence.evaluate("revision", fresh, 12_000).latestSlice?.signalType)
+    }
+
+    @Test fun transportRejectsFutureAndExpiredObservations() {
+        assertTrue(SourceSessionEvidence.fromTransport("revision", "pty-1", 1, 2,
+            3, 700_001, 700_000).isEmpty())
+        assertTrue(SourceSessionEvidence.fromTransport("revision", "pty-1", 20, 10,
+            21, null, 19).isEmpty())
+        assertTrue(SourceSessionEvidence.fromTransport("revision", "pty-1", 10, 20,
+            21, null, 19).isEmpty())
+    }
 }

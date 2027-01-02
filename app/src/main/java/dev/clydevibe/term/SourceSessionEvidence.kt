@@ -72,6 +72,30 @@ internal object SourceSessionEvidence {
     return Slice(taskRevisionId, sourceSessionId, capturedAtMs, signalType, description)
   }
 
+  /** Observations from exactly one locally attached PTY, not from the provider API.
+   * Do not attribute startup or previous-task output to the current task revision.
+   */
+  fun fromTransport(
+    taskRevisionId: String,
+    sourceSessionId: String,
+    taskRevisionAtMs: Long,
+    processStartedAtMs: Long,
+    lastOutputAtMs: Long,
+    exitObservedAtMs: Long?,
+    nowMs: Long,
+  ): List<Slice> {
+    if (taskRevisionId.isBlank() || sourceSessionId.isBlank() ||
+      taskRevisionAtMs !in 1..nowMs || processStartedAtMs !in 1..nowMs) return emptyList()
+    val boundary = maxOf(taskRevisionAtMs, processStartedAtMs)
+    fun fresh(at: Long): Boolean = at > boundary && at <= nowMs && nowMs - at <= MAX_AGE_MS
+    return buildList {
+      if (fresh(lastOutputAtMs)) add(recordSlice(taskRevisionId, sourceSessionId,
+        SignalType.PTY_ACTIVITY, lastOutputAtMs))
+      if (exitObservedAtMs != null && fresh(exitObservedAtMs)) add(recordSlice(taskRevisionId, sourceSessionId,
+        SignalType.PROVIDER_EXIT, exitObservedAtMs))
+    }
+  }
+
   /** Evaluate accumulated source session evidence for a task.
    * Returns advisory conclusion only; never auto-advances task state.
    */
