@@ -13,10 +13,10 @@ PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+\Z")
 LIMIT = 16384
 
 
-def run(args):
+def run(args, timeout=8):
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     out, err = bytearray(), bytearray()
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + timeout
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(proc.stdout, selectors.EVENT_READ, out)
@@ -38,11 +38,12 @@ def run(args):
                             raise ValueError("output limit")
         return proc.wait(timeout=max(0.01, deadline - time.monotonic())), bytes(out), bytes(err)
     finally:
+        # The leader may have exited while descendants still hold our pipes.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         if proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
             proc.wait()
         proc.stdout.close()
         proc.stderr.close()

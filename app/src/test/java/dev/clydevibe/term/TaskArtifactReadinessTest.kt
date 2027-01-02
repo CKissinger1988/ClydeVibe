@@ -3,6 +3,7 @@ package dev.clydevibe.term
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,7 +28,13 @@ class TaskArtifactReadinessTest {
         assertEquals("prereq-001", result.prerequisiteTaskId)
         assertTrue(result.reason.contains("verified"))
         assertNotNull(result.expiresAtMs)
-        assertEquals(10300000L, result.expiresAtMs) // 10000 + 300000
+        assertEquals(310000L, result.expiresAtMs) // 10,000 + 300,000
+    }
+
+    @Test fun check_matchingUppercaseHash_ready() {
+        val receipt = TaskArtifactReadiness.Receipt("prereq-001", "report.txt", 1L, "ab".repeat(32), null, 1_000L)
+        val result = TaskArtifactReadiness.check(receipt, 1L, "AB".repeat(32), 1_001L)
+        assertTrue(result.ready)
     }
 
     @Test fun check_expired_notReady() {
@@ -39,12 +46,12 @@ class TaskArtifactReadinessTest {
             null,
             10000L
         )
-        // nowMs = 10300001 (1 ms after expiry)
+        // nowMs = 310001 (1 ms after expiry)
         val result = TaskArtifactReadiness.check(
             receipt,
             1024L,
             "a".repeat(64),
-            10300001L
+            310001L
         )
         assertFalse(result.ready)
         assertTrue(result.reason.contains("expired"))
@@ -106,6 +113,25 @@ class TaskArtifactReadinessTest {
             assertFalse(true) // should have thrown
         } catch (e: IllegalArgumentException) {
             assertTrue(e.message!!.contains("selectedFileSize"))
+        }
+    }
+
+    @Test fun check_futureReceiptTimestamp_failsClosed() {
+        val receipt = TaskArtifactReadiness.Receipt(
+            "prereq-001", "report.txt", 10L, "a".repeat(64), null, 20_000L
+        )
+        val result = TaskArtifactReadiness.check(receipt, 10L, "a".repeat(64), 19_999L)
+        assertFalse(result.ready)
+        assertTrue(result.reason.contains("future"))
+        assertNull(result.expiresAtMs)
+    }
+
+    @Test fun receipt_invalidHashCharacters_rejected() {
+        try {
+            TaskArtifactReadiness.Receipt("prereq-001", "report.txt", 10L, "g".repeat(64), null, 1L)
+            assertFalse(true)
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("hex"))
         }
     }
 

@@ -2,7 +2,7 @@ package dev.clydevibe.term
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -78,17 +78,30 @@ class ChangeBudgetPolicyTest {
         assertTrue(result.exceededLimits.contains("lines: 1200 > 1000"))
     }
 
-    @Test fun periodExpired() {
+    @Test fun periodExpired_resetsCountsAndDoesNotReportAStaleReset() {
         val limit = ChangeBudgetPolicy.Limit(
             category = "files",
             limit = 50,
             description = "Max files",
-            currentCount = 30,
+            currentCount = 80,
             periodInstantMs = 1000L, // expired immediately
             isEnabled = true
         )
         val result = ChangeBudgetPolicy.evaluate(listOf(limit), 2000L) // now past expiry
-        assertFalse(result.withinBudget) // period considered expired
+        assertTrue(result.withinBudget)
+        assertTrue(result.exceededLimits.isEmpty())
+        assertNull(result.nextResetAtMs)
+    }
+
+    @Test fun nextResetUsesEarliestActivePeriod() {
+        val result = ChangeBudgetPolicy.evaluate(
+            listOf(
+                ChangeBudgetPolicy.Limit("files", 10, null, 0, 20_000L),
+                ChangeBudgetPolicy.Limit("lines", 10, null, 0, 30_000L),
+            ),
+            5_000L,
+        )
+        assertEquals(20_000L, result.nextResetAtMs)
     }
 
     @Test fun changeBudgetResult_creation() {

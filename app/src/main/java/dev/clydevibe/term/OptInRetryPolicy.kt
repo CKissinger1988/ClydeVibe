@@ -1,7 +1,5 @@
 package dev.clydevibe.term
 
-import dev.clydevibe.env.SessionKind
-
 /**
  * Opt-in automatic retry policy for provider failover.
  *
@@ -22,7 +20,7 @@ internal object OptInRetryPolicy {
         init {
             require(maxAttempts >= 1 && maxAttempts <= 10) { "maxAttempts must be 1..10" }
             require(minCooldownMs > 0L) { "minCooldownMs must be positive" }
-            require(maxCooldownMs >= minCooldownMs) { "maxCooldownMs >= minCooldownMs" }
+            require(maxCooldownMs >= minCooldownMs && maxCooldownMs <= 24 * 60 * 60_000L) { "maxCooldownMs must be between minCooldownMs and 24 hours" }
         }
     }
 
@@ -98,8 +96,11 @@ internal object OptInRetryPolicy {
             )
         }
 
-        // Respect cooldown: must wait minCooldownMs after last attempt.
-        val earliestRetry = if (lastAttemptAtMs > 0L) lastAttemptAtMs + config.minCooldownMs else 0L
+        if (lastAttemptAtMs < 0L || lastAttemptAtMs > nowMs || nowMs > Long.MAX_VALUE - config.maxCooldownMs) {
+            return RetryDecision(false, currentAttempt, null, "Invalid attempt timestamp or clock; owner review required.")
+        }
+        // Compare real epoch timestamps, using the previous attempt's bounded cooldown duration.
+        val earliestRetry = if (lastAttemptAtMs > 0L) lastAttemptAtMs + cooldownForAttempt(currentAttempt, config) else 0L
         if (nowMs < earliestRetry) {
             return RetryDecision(
                 retryAllowed = false,
@@ -110,11 +111,11 @@ internal object OptInRetryPolicy {
         }
 
         val nextAttempt = currentAttempt + 1
-        val nextRetryAt = nowMs + config.minCooldownMs
+        val nextRetryAt = nowMs + cooldownForAttempt(nextAttempt, config)
         return RetryDecision(
             retryAllowed = true,
             attemptNumber = nextAttempt,
-            nextRetryAtMs = nextRetryAt.coerceAtMost(config.maxCooldownMs),
+            nextRetryAtMs = nextRetryAt,
             reason = "Retry permitted for quota exhaustion (attempt $nextAttempt of ${config.maxAttempts}).",
         )
     }
@@ -129,7 +130,7 @@ internal object OptInRetryPolicy {
         return AttemptRecord(attemptNumber, success, failureClass, recordedAtMs)
     }
 
-    /** Compute the bounded cooldown for a given attempt number (exponential backoff, capped). */
+    /** Compute the bounded cooldown for a given attempt number (linear backoff, capped). */
     fun cooldownForAttempt(attemptNumber: Int, config: RetryConfig): Long {
         require(attemptNumber >= 1) { "attemptNumber must be >= 1" }
         // Linear backoff: attempt 1 = minCooldown, attempt 2 = 2*minCooldown, etc., capped at max.

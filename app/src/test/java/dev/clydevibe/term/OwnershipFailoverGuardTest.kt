@@ -106,4 +106,9 @@ class OwnershipFailoverGuardTest {
         assertFalse(OwnershipFailoverGuard.isValidLineageId("a".repeat(129)))
         assertFalse(OwnershipFailoverGuard.isValidLineageId("lineage with spaces"))
     }
+    @Test fun missingClaimTimeCannotAuthorizeFailover() {
+        val state = OwnershipFailoverGuard.OwnershipState("lineage", true, null, false, false, false)
+        assertFalse(OwnershipFailoverGuard.check(state).failoverAllowed)
+        assertFalse(OwnershipFailoverGuard.check(state.copy(claimAtMs = 0L)).failoverAllowed)
+    }
 }

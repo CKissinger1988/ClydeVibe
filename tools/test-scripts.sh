@@ -628,5 +628,6 @@ python3 "$root/tools/test_committed_tree.py"
 python3 "$root/tools/test_provider_status.py"
 python3 "$root/tools/test_toolchain_check.py"
 python3 "$root/tools/test_android_preflight.py"
+python3 "$root/tools/test_android_instrumentation.py"
 
 echo "Shell helper tests passed."

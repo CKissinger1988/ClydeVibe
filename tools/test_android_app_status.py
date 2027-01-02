@@ -3,6 +3,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HELPER = pathlib.Path(__file__).resolve().parents[1] / "app/src/main/assets/scripts/clydevibe-android-app-status.py"
@@ -71,6 +72,30 @@ else:
             result = self.query("present", serial, package)
             self.assertNotEqual(0, result.returncode)
             self.assertIn("Evidence: query error", result.stdout)
+
+    def test_timeout_kills_group_after_leader_exits(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("android_status", HELPER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        child_pid = pathlib.Path(self.temp.name) / "child.pid"
+        helper = pathlib.Path(self.temp.name) / "leader.py"
+        helper.write_text("#!/bin/sh\nsleep 30 &\necho $! > \"$1\"\nexit 0\n")
+        start = time.monotonic()
+        with self.assertRaisesRegex(ValueError, "timeout"):
+            module.run(["/bin/sh", str(helper), str(child_pid)], timeout=0.2)
+        self.assertLess(time.monotonic() - start, 3)
+        pid = int(child_pid.read_text())
+        for _ in range(30):
+            try:
+                state = pathlib.Path(f"/proc/{pid}/stat").read_text().split()[2]
+            except FileNotFoundError:
+                break
+            if state == "Z":
+                break
+            time.sleep(0.02)
+        else:
+            self.fail("pipe-holding descendant survived cleanup")
 
 
 if __name__ == "__main__":

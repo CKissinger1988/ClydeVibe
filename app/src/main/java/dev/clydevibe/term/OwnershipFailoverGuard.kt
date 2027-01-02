@@ -1,7 +1,5 @@
 package dev.clydevibe.term
 
-import dev.clydevibe.env.SessionKind
-
 /**
  * Ownership guard for automatic failover decisions.
  *
@@ -49,7 +47,7 @@ internal object OwnershipFailoverGuard {
         require(state.lineageId.isNotBlank()) { "lineageId must not be blank" }
 
         // Guard 1: no active owner claim -> cannot auto-failover (owner must claim first)
-        if (!state.ownerClaimed) {
+        if (!state.ownerClaimed || state.claimAtMs == null || state.claimAtMs <= 0L || !isValidLineageId(state.lineageId)) {
             return OwnershipCheck(
                 failoverAllowed = false,
                 reason = "No active owner claim for lineage ${state.lineageId}; owner must claim before automatic failover.",

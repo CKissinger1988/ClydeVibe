@@ -4,6 +4,7 @@ import hashlib
 import os
 import re
 import selectors
+import signal
 import subprocess
 import sys
 import time
@@ -38,13 +39,12 @@ def bounded_output(cmd, limit=LIMIT, env=ENV, cwd=None, timeout=TIMEOUT, stderr=
             raise ValueError("command failed")
         return bytes(data)
     finally:
+        # The leader may have exited while descendants still hold stdout.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         if proc.poll() is None:
-            # Kill only the helper's own, newly created process group.
-            import signal
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
             proc.wait()
         proc.stdout.close()
 

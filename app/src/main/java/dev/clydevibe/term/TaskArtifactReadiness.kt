@@ -27,7 +27,7 @@ internal object TaskArtifactReadiness {
             require(prerequisiteTaskId.isNotBlank()) { "prerequisiteTaskId must not be blank" }
             require(fileName.isNotBlank()) { "fileName must not be blank" }
             require(size >= 0L) { "size must be >= 0" }
-            require(sha256.isNotBlank() && sha256.length == 64) { "sha256 must be 64 hex chars" }
+            require(sha256.matches(Regex("[0-9a-fA-F]{64}"))) { "sha256 must be 64 hex chars" }
             require(recordedAtMs > 0L) { "recordedAtMs must be positive" }
         }
     }
@@ -60,13 +60,28 @@ internal object TaskArtifactReadiness {
     ): ReadinessResult {
         require(receipt.prerequisiteTaskId.isNotBlank()) { "prerequisiteTaskId must not be blank" }
         require(selectedFileSize >= 0L) { "selectedFileSize must be >= 0" }
-        require(selectedFileSha256.isNotBlank()) { "selectedFileSha256 must not be blank" }
+        require(selectedFileSha256.matches(Regex("[0-9a-fA-F]{64}"))) { "selectedFileSha256 must be 64 hex chars" }
         require(nowMs > 0L) { "nowMs must be positive" }
 
-        val expiresAtMs = receipt.recordedAtMs + CHECK_EXPIRY_MS
+        // A future receipt timestamp is not evidence of a fresh check. Subtract
+        // only after validating ordering to avoid addition overflow as well.
+        if (nowMs < receipt.recordedAtMs) {
+            return ReadinessResult(
+                prerequisiteTaskId = receipt.prerequisiteTaskId,
+                ready = false,
+                reason = "Artifact receipt timestamp is in the future; recheck before paste.",
+                expiresAtMs = null,
+            )
+        }
+        val ageMs = nowMs - receipt.recordedAtMs
+        val expiresAtMs = if (Long.MAX_VALUE - receipt.recordedAtMs < CHECK_EXPIRY_MS) {
+            Long.MAX_VALUE
+        } else {
+            receipt.recordedAtMs + CHECK_EXPIRY_MS
+        }
 
         // Check expiry
-        if (nowMs > expiresAtMs) {
+        if (ageMs > CHECK_EXPIRY_MS) {
             return ReadinessResult(
                 prerequisiteTaskId = receipt.prerequisiteTaskId,
                 ready = false,
@@ -86,7 +101,7 @@ internal object TaskArtifactReadiness {
         }
 
         // Check SHA-256 match
-        if (receipt.sha256 != selectedFileSha256) {
+        if (!receipt.sha256.equals(selectedFileSha256, ignoreCase = true)) {
             return ReadinessResult(
                 prerequisiteTaskId = receipt.prerequisiteTaskId,
                 ready = false,

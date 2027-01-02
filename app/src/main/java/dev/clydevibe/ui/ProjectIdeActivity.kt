@@ -1284,6 +1284,7 @@ class ProjectIdeActivity : Activity(), TerminalSession.Listener, TerminalView.Ca
                 }
                 dialog.show()
             },
+            "Instrumentation history" to { runAndroidDeviceCommand("instrument-history") },
             "App status" to {
                 val pinned = serial.text.toString().trim()
                 val packageName = appId.text.toString().trim()

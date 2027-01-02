@@ -31,6 +31,7 @@ Android device bridge (ADB over USB or Android Wireless Debugging):
   clydevibe-android device install APK
   clydevibe-android device install-reviewed APK SERIAL SHA256  Install exact reviewed APK; no launch or capture
   clydevibe-android device instrument SERIAL PACKAGE/RUNNER  Run explicitly selected installed instrumentation
+  clydevibe-android device instrument-history  Show retained instrumentation result metadata
   clydevibe-android device launch APPLICATION_ID
   clydevibe-android device smoke APK APPLICATION_ID SERIAL SHA256  Install, launch, screenshot; bounded logcat after success
   clydevibe-android device logcat [TAG:PRIORITY]
@@ -662,18 +663,56 @@ device_bridge() {
         { echo "Invalid instrumentation component." >&2; return 2; }
       [ "$(selected_device "$approved")" = "$approved" ] || return 3
       adb_path="$(find_adb)" || return 127
-      output="$(mktemp)"
-      trap 'rm -f "$output"' EXIT
-      if ! (ulimit -f 4096; timeout 300 "$adb_path" -s "$approved" shell am instrument -w -r "$component" > "$output" 2>&1); then
-        cat "$output"; echo "Instrumentation failed or timed out." >&2; return 1
+      command -v timeout >/dev/null 2>&1 || return 127
+      root="$PWD"
+      directory="$root/.clydevibe/device-tests"
+      [ ! -L "$root/.clydevibe" ] && [ ! -L "$directory" ] || { echo "Unsafe capture directory." >&2; return 3; }
+      mkdir -p "$directory" || return 3
+      [ ! -L "$directory/instrument-history.tsv" ] && [ ! -L "$directory/.gitignore" ] || return 3
+      [ -f "$directory/.gitignore" ] || printf '*\n!.gitignore\n' > "$directory/.gitignore"
+      tmp="$(mktemp -d)" || return 3
+      trap 'rm -rf -- "$tmp"' EXIT
+      trap 'exit 130' INT
+      trap 'exit 143' TERM
+      [ "$(selected_device "$approved")" = "$approved" ] || return 3
+      adb_exit=0
+      # Raw runner output can contain test names, stack traces and secrets. Keep it temporary.
+      (ulimit -f 4096; timeout 300 "$adb_path" -s "$approved" shell am instrument -w -r "$component" > "$tmp/raw" 2>&1) || adb_exit=$?
+      bytes="$(wc -c < "$tmp/raw")"
+      outcome=UNCONFIRMED
+      count=0
+      if [ "$adb_exit" -eq 0 ] && [ "$bytes" -le 1048576 ] &&
+          [ "$(selected_device "$approved" 2>/dev/null || true)" = "$approved" ]; then
+        parsed="$(tr -d '\r' < "$tmp/raw" | awk '
+          /^INSTRUMENTATION_FAILED|^INSTRUMENTATION_ABORTED|^FAILURES!!!|^INSTRUMENTATION_RESULT: shortMsg=/ { failed=1 }
+          /^INSTRUMENTATION_STATUS_CODE: -[12]$/ { failed=1 }
+          /^OK \([1-9][0-9]* tests?\)$/ {
+            n=$2; gsub(/[^0-9]/, "", n); if (length(n)>6) bad=1; count=n; oks++
+          }
+          /^INSTRUMENTATION_CODE: / {
+            finals++; if ($0 != "INSTRUMENTATION_CODE: -1") bad=1
+          }
+          END {
+            if (failed) print "FAILED 0";
+            else if (!bad && oks==1 && finals==1 && count>0) print "PASSED " count;
+            else print "UNCONFIRMED 0"
+          }')"
+        outcome="${parsed% *}"
+        count="${parsed#* }"
       fi
-      cat "$output"
-      if grep -Eq 'INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|FAILURES!!!|INSTRUMENTATION_STATUS_CODE: -[12]' "$output"; then
-        echo "Instrumentation reported failures." >&2; return 1
-      fi
-      grep -Eq '^OK \([1-9][0-9]* tests?\)' "$output" &&
-        grep -Eq 'INSTRUMENTATION_CODE: -1' "$output" ||
-        { echo "Test result unconfirmed; inspect runner output." >&2; return 1; }
+      stamp="$(date +%Y%m%d-%H%M%S)-$$"
+      safe_serial="$(printf '%s' "$approved" | tr -c 'A-Za-z0-9._-' '_')"
+      report="$directory/${stamp}_${safe_serial}_instrument.txt"
+      # Fixed fields only. No raw runner output, stack traces or logcat is retained.
+      (set -C; {
+        printf 'Format: CV_INSTRUMENT_1\nTimestamp: %s\nSerial: %s\nComponent: %s\n' "$stamp" "$approved" "$component"
+        printf 'Outcome: %s\nReported tests: %s\nADB exit: %s\n' "$outcome" "$count" "$adb_exit"
+      } > "$report") || { echo "Could not save instrumentation report." >&2; return 4; }
+      digest="$(sha256sum < "$report")"; digest="${digest%% *}"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$stamp" "$approved" "$component" "$outcome" "$count" "${report##*/}" "$digest" >> "$directory/instrument-history.tsv" ||
+        { echo "Report saved but history could not be updated." >&2; return 4; }
+      printf 'Instrumentation outcome: %s\nInstrumentation reported tests: %s\nInstrumentation report: %s\nInstrumentation report SHA-256: %s\n' "$outcome" "$count" "$report" "$digest"
+      [ "$outcome" = PASSED ]
       ;;
     install-reviewed) device_install_reviewed "$@" ;;
     smoke) device_smoke "$@" ;;
@@ -759,6 +798,32 @@ device_bridge() {
           echo "  Screenshot: $shot"
           ;;
       esac
+      ;;
+    instrument-history)
+      history="$PWD/.clydevibe/device-tests/instrument-history.tsv"
+      [ ! -L "$PWD/.clydevibe" ] && [ ! -L "$PWD/.clydevibe/device-tests" ] && [ ! -L "$history" ] || return 3
+      if [ -f "$history" ]; then
+        directory="${history%/*}"
+        tab="$(printf '\t')"
+        tail -n 20 "$history" | awk -F '\t' '
+          NF==7 && $1 ~ /^[0-9-]+$/ && $2 ~ /^[A-Za-z0-9._:-]+$/ &&
+          $3 ~ /^[A-Za-z][A-Za-z0-9_.]*\/[A-Za-z._][A-Za-z0-9._]*$/ &&
+          $4 ~ /^(PASSED|FAILED|UNCONFIRMED)$/ && $5 ~ /^[0-9]+$/ &&
+          $6 ~ /^[A-Za-z0-9._-]+_instrument[.]txt$/ && length($7)==64 && $7 ~ /^[a-f0-9]+$/ { print }
+        ' | while IFS="$tab" read -r stamp serial component outcome count name digest; do
+          report="$directory/$name"
+          [ ! -L "$report" ] && [ -f "$report" ] || continue
+          size="$(wc -c < "$report")"
+          [ "$size" -ge 1 ] && [ "$size" -le 2048 ] || continue
+          actual="$(sha256sum < "$report")"; actual="${actual%% *}"
+          [ "$actual" = "$digest" ] || continue
+          adb_exit="$(sed -n 's/^ADB exit: \([0-9][0-9]*\)$/\1/p' "$report")"
+          case "$adb_exit" in ''|*[!0-9]*) continue ;; esac
+          expected="$(printf 'Format: CV_INSTRUMENT_1\nTimestamp: %s\nSerial: %s\nComponent: %s\nOutcome: %s\nReported tests: %s\nADB exit: %s\n' "$stamp" "$serial" "$component" "$outcome" "$count" "$adb_exit" | sha256sum)"
+          [ "${expected%% *}" = "$digest" ] || continue
+          printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$stamp" "$serial" "$component" "$outcome" "$count" "$name" "$digest"
+        done
+      else echo "No instrumentation reports for this project."; fi
       ;;
     history)
       history="$PWD/.clydevibe/device-tests/history.tsv"

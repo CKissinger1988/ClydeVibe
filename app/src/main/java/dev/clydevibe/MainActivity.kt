@@ -94,13 +94,18 @@ import dev.clydevibe.term.TaskArtifactReceipt
 import dev.clydevibe.term.TaskOverrideHistory
 import dev.clydevibe.term.TaskDecisionLog
 import dev.clydevibe.term.PortableTaskMetadata
+import dev.clydevibe.term.EncryptedTaskMetadata
 import dev.clydevibe.term.TaskRecoveryBundle
 import dev.clydevibe.term.HandoffRehearsalPolicy
 import dev.clydevibe.term.HandoffRehearsalReview
 import dev.clydevibe.term.CheckpointCommittedTree
 import dev.clydevibe.term.CheckpointRecoveryDrill
+import dev.clydevibe.term.LiveQuotaSignalDetector
+import dev.clydevibe.term.SourceSessionEvidence
+import dev.clydevibe.term.OptInRetryPolicy
+import dev.clydevibe.term.OwnershipFailoverGuard
+import dev.clydevibe.term.WorkspaceStatePreflight
 import dev.clydevibe.term.WorkspaceUxPolicy
-import dev.clydevibe.term.ProgressiveDisclosure
 import dev.clydevibe.term.TaskTimeSummary
 import dev.clydevibe.term.TaskIntake
 import dev.clydevibe.term.TaskReadiness
@@ -152,6 +157,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
         const val REQUEST_VERIFY_ARTIFACT = 15
         const val REQUEST_PREREQUISITE_ARTIFACT = 16
         const val REQUEST_RECOVERY_METADATA_EXPORT = 17
+        const val REQUEST_IMPORT_ENCRYPTED_TASKS = 18
     }
 
     private val localDictation = OnDeviceDictation(this)
@@ -203,7 +209,7 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
     private var pendingTranscriptExport: String? = null
     private var pendingWorkspaceExport: String? = null
     private data class TaskExport(val entries: List<TaskInbox.Entry>, val payload: String,
-                                  val checkpoints: Map<String, ProviderFailoverState.StoredCheckpoint>? = null)
+                                  val checkpoints: Map<String, ProviderFailoverState.StoredCheckpoint>? = null, val encrypted: Boolean = false)
     private fun taskExportCurrent(reviewed: TaskExport): Boolean =
         TaskInboxStore.load(this) == reviewed.entries &&
             (reviewed.checkpoints == null || TaskRecoveryBundle.unchanged(reviewed.checkpoints,
@@ -759,7 +765,9 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                 if (reviewed == null || !taskExportCurrent(reviewed)) {
                     Toast.makeText(this, "Export review expired or queue changed. No data was written.", Toast.LENGTH_LONG).show()
                 } else AlertDialog.Builder(this).setTitle("Write reviewed export?")
-                    .setMessage("Destination: $destination\n\nThe selected document provider may store or sync this unencrypted data. Write the exact reviewed contents? No project files or session authority are included. Confirm that all free-form notes are safe to share.")
+                     .setMessage("Destination: $destination\n\n" + if (reviewed.encrypted)
+                        "The selected provider may store or sync the encrypted file. Keep the passphrase separately. Write the reviewed tasks?"
+                    else "The selected document provider may store or sync this unencrypted data. Write the exact reviewed contents? No project files or session authority are included. Confirm that all free-form notes are safe to share.")
                     .setNegativeButton("Cancel", null).setPositiveButton("Write reviewed file") { _, _ ->
                         if (!taskExportCurrent(reviewed)) {
                             Toast.makeText(this, "Queue or selected checkpoint changed. No data was written.", Toast.LENGTH_LONG).show()
@@ -776,6 +784,27 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
                         }.start()
                     }.show()
             }
+            return
+        }
+        if (requestCode == REQUEST_IMPORT_ENCRYPTED_TASKS) {
+            val source = data?.data
+            if (resultCode == RESULT_OK && source != null) Thread {
+                val envelope = runCatching { contentResolver.openInputStream(source)?.use(EncryptedTaskMetadata::readEnvelope) }.getOrNull()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (envelope == null) Toast.makeText(this, "Invalid encrypted task file.", Toast.LENGTH_LONG).show()
+                    else requestTaskPassphrase("Unlock task metadata") { password ->
+                        Thread {
+                            val rows = try { EncryptedTaskMetadata.open(envelope, password) } finally { password.fill('\u0000') }
+                            runOnUiThread {
+                                if (isFinishing || isDestroyed) return@runOnUiThread
+                                if (rows == null) Toast.makeText(this, "Incorrect passphrase or invalid encrypted file.", Toast.LENGTH_LONG).show()
+                                else reviewImportedTasks(rows, source.toString())
+                            }
+                        }.start()
+                    }
+                }
+            }.start()
             return
         }
         if (requestCode == REQUEST_IMPORT_TASKS) {
@@ -1733,67 +1762,6 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             action("Refresh Git status", "Refresh branch and staged/modified file counts.") { runGitOperation("status") }
             action("Run Linux health check", "Check Ubuntu, CLI tools, and available storage.") { runEnvironmentHealthCheck() }
             action("Linux environment settings", "Open Linux setup and toolchain settings.") { showSettingsDialog() }
-
-            addView(TextView(this@MainActivity).apply {
-                text = "Advanced workspace capabilities · revealed from Work destination"
-                textSize = 12f
-                setTextColor(0xFF91A2B5.toInt())
-                setPadding(0, (8 * dp).toInt(), 0, (8 * dp).toInt())
-            })
-            val scheduleResult = ProgressiveDisclosure.check(
-                WorkspaceUxPolicy.AdvancedCapability.SCHEDULES,
-                WorkspaceUxPolicy.Destination.WORK,
-                ownerEnabled = false
-            )
-            if (!scheduleResult.revealed) {
-                addView(TextView(this@MainActivity).apply {
-                    text = "Work windows and deadlines · hidden (owner enablement required from Work destination)"
-                    textSize = 13f
-                    setTextColor(0xFF91A1B3.toInt())
-                    minHeight = (40 * dp).toInt()
-                    gravity = Gravity.CENTER_VERTICAL
-                    isEnabled = false
-                    tooltipText = scheduleResult.reason ?: ""
-                })
-            } else {
-                action("Configure work windows", "Set inclusive start / exclusive end times for queued tasks.") { showTaskInbox() }
-            }
-            val budgetResult = ProgressiveDisclosure.check(
-                WorkspaceUxPolicy.AdvancedCapability.CHANGE_BUDGETS,
-                WorkspaceUxPolicy.Destination.WORK,
-                ownerEnabled = false
-            )
-            if (!budgetResult.revealed) {
-                addView(TextView(this@MainActivity).apply {
-                    text = "Git change budget · hidden (owner enablement required from Work destination)"
-                    textSize = 13f
-                    setTextColor(0xFF91A1B3.toInt())
-                    minHeight = (40 * dp).toInt()
-                    gravity = Gravity.CENTER_VERTICAL
-                    isEnabled = false
-                    tooltipText = budgetResult.reason ?: ""
-                })
-            } else {
-                action("Configure change budget", "Set per-project path, line and protected-path limits.") { showAgentBudgets() }
-            }
-            val graphResult = ProgressiveDisclosure.check(
-                WorkspaceUxPolicy.AdvancedCapability.DEPENDENCY_GRAPHS,
-                WorkspaceUxPolicy.Destination.WORK,
-                ownerEnabled = false
-            )
-            if (!graphResult.revealed) {
-                addView(TextView(this@MainActivity).apply {
-                    text = "Task dependency graph · hidden (owner enablement required from Work destination)"
-                    textSize = 13f
-                    setTextColor(0xFF91A1B3.toInt())
-                    minHeight = (40 * dp).toInt()
-                    gravity = Gravity.CENTER_VERTICAL
-                    isEnabled = false
-                    tooltipText = graphResult.reason ?: ""
-                })
-            } else {
-                action("Explore dependency graph", "View task prerequisites and blockers.") { showTaskInbox() }
-            }
         }
         val explorerContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1864,54 +1832,11 @@ class MainActivity : Activity(), TerminalSession.Listener, TerminalView.Callback
             "Manage installed plugins and extensions from workspace settings.",
             "Open extension settings",
         ) { showSettingsDialog() }
-        val agentsContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), 0)
-            addView(TextView(this@MainActivity).apply {
-                text = "AI agents"
-                textSize = 15f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(0xFFE3EAF2.toInt())
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "Progressive disclosure: advanced capabilities are revealed only from the Agents destination and require owner enablement."
-                textSize = 12f
-                setTextColor(0xFF91A2B5.toInt())
-                setPadding(0, (8 * dp).toInt(), 0, (16 * dp).toInt())
-            })
-            fun action(label: String, description: String, callback: () -> Unit) {
-                addView(TextView(this@MainActivity).apply {
-                    text = label
-                    textSize = 13f
-                    setTextColor(0xFF8BD5FF.toInt())
-                    minHeight = (40 * dp).toInt()
-                    gravity = Gravity.CENTER_VERTICAL
-                    isClickable = true
-                    isFocusable = true
-                    tooltipText = description
-                    setOnClickListener { callback() }
-                })
-            }
-            val failoverResult = ProgressiveDisclosure.check(
-                WorkspaceUxPolicy.AdvancedCapability.FAILOVER_RULES,
-                WorkspaceUxPolicy.Destination.AGENTS,
-                ownerEnabled = false
-            )
-            if (!failoverResult.revealed) {
-                addView(TextView(this@MainActivity).apply {
-                    text = "Failover rules · hidden (owner enablement required from Agents destination)"
-                    textSize = 13f
-                    setTextColor(0xFF91A1B3.toInt())
-                    minHeight = (40 * dp).toInt()
-                    gravity = Gravity.CENTER_VERTICAL
-                    isEnabled = false
-                    tooltipText = failoverResult.reason ?: ""
-                })
-            } else {
-                action("Configure failover rules", "Review provider failover order and cooldown policy.") { showFailoverSimulation() }
-            }
-            action("Manage agent profiles", "Open provider setup and profile settings.") { showSettingsDialog() }
-        }
+        val agentsContent = sectionContent(
+            "AI agents",
+            "Choose a shell or coding agent and manage persistent profiles.",
+            "Manage agent profiles",
+        ) { showSettingsDialog() }
 
         gitSidebar.configure(desktopLayout = true, embeddedInRail = true)
         gitSidebar.onRefresh = { runGitOperation("status") }
@@ -3296,8 +3221,8 @@ jobs:
                 }
                 52 -> showWorkspaceHelp()
                 53 -> showTaskInbox()
-                54 -> showTaskBoard()
-                55 -> showAgentOperationsCenter()
+                54 -> showAgentOperationsCenter()
+                55 -> showAgentActivityTimeline()
                 37 -> showKeyboardShortcuts()
                 36 -> showSettingsDialog()
                 1 -> activeTerminalView().pasteFromClipboard()
@@ -3344,6 +3269,10 @@ jobs:
             content.addView(row, lp)
         }
 
+        section("Workspace destinations")
+        action(WorkspaceUxPolicy.Destination.WORK.label, "Open queued tasks, prerequisites and artifacts.", 53)
+        action(WorkspaceUxPolicy.Destination.AGENTS.label, "Manage providers, sessions and handoffs.", 54)
+        action(WorkspaceUxPolicy.Destination.ACTIVITY.label, "Review the agent activity timeline.", 55)
         section("Workspace", "Projects, desktop and remote connections")
         action("Project IDE", "Browse projects and preview files.", 38)
         action("LXQt desktop", "Open the optional desktop in its own window.", 39)
@@ -3384,10 +3313,6 @@ jobs:
         action("Copy diagnostics", "Copy device and runtime details.", 35)
         action("Settings", "Open appearance, Linux, agent and device settings.", 36)
         action("Workspace help", "Find the next workspace action or restore dismissed guidance.", 52)
-        section("Workspace destinations", "Progressive navigation across Work, Agents and Activity")
-        action("Work — projects and tasks", "Open task inbox, preparation, acceptance and artifacts.", 53)
-        action("Agents — providers and sessions", "Open provider status, task board and handoffs.", 54)
-        action("Activity — handoffs, results, history", "Open journal, checkpoints and recovery timeline.", 55)
         action("About ClydeVibe", "View version and open-source runtime information.", 9)
         scroll.addView(content)
         dialog.show()
@@ -4802,7 +4727,8 @@ jobs:
         }
         val suggestion = AutoFailoverPolicy.suggestFromObservedFailure(
             handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false), source.kind, targets,
-            source.recentFailureSignalForReview()?.failure)
+            LiveQuotaSignalDetector.evaluate(now, source.failureSignalForReview(now)
+                ?.takeIf { it.observedAtMs > maxOf(revision, source.startedAtMs) }).signal?.failureClass)
         AlertDialog.Builder(this)
             .setTitle(if (suggestion.eligible) "Quota limit suggested · review alternate" else "Review task with another agent")
             .setItems(targets.map {
@@ -4835,8 +4761,20 @@ jobs:
                     isSaveEnabled = false
                     form.addView(this)
                 }
-                val signal = source.recentFailureSignalForReview()
-                val signalAge = signal?.let { ((System.currentTimeMillis() - it.observedAtMs).coerceAtLeast(0) / 1000) }
+                val evidence = SourceSessionEvidence.evaluate(taskId, SourceSessionEvidence.fromTransport(
+                    taskId, "pty-${source.id}-${source.startedAtMs}", revision,
+                    source.startedAtMs, source.lastOutputAtMs, source.exitObservedAtMs, selectedAtMs), selectedAtMs)
+                form.addView(TextView(this).apply {
+                    text = when (evidence.latestSlice?.signalType) {
+                        SourceSessionEvidence.SignalType.PROVIDER_EXIT -> "Source PTY exit observed ${evidence.evidenceAgeMs!! / 1000}s ago. Not proof of task completion."
+                        SourceSessionEvidence.SignalType.PTY_ACTIVITY -> "Source PTY output observed ${evidence.evidenceAgeMs!! / 1000}s ago. Not proof of agent processing or progress."
+                        else -> "No recent PTY evidence for this task revision."
+                    }
+                })
+                val signal = source.recentFailureSignalForReview()?.takeIf {
+                    it.observedAtMs > maxOf(revision, source.startedAtMs) && it.observedAtMs <= selectedAtMs
+                }
+                val signalAge = signal?.let { (selectedAtMs - it.observedAtMs) / 1000 }
                 if (signal != null) form.addView(TextView(this).apply {
                     text = "Advisory recent output: ${signal.failure.name.lowercase()} · ${signalAge}s ago. " +
                         "Review independently and enter a category or details only if confirmed."
@@ -6251,7 +6189,7 @@ jobs:
         })
     }
 
-    private fun selectTaskExport(entries: List<TaskInbox.Entry>, recovery: Boolean = false) {
+    private fun selectTaskExport(entries: List<TaskInbox.Entry>, recovery: Boolean = false, encrypted: Boolean = false) {
         if (pendingTaskExport != null) return
         val eligible = entries.filter { it.state != TaskInbox.State.PREPARING }
         if (eligible.isEmpty()) {
@@ -6279,18 +6217,21 @@ jobs:
                         if (payload == null || TaskInboxStore.load(this) != entries) {
                             Toast.makeText(this, "Select 1–16 tasks including all prerequisites, within the file limit. Queue must be unchanged.", Toast.LENGTH_LONG).show()
                             showTaskInbox()
-                        } else AlertDialog.Builder(this).setTitle("Review exact unencrypted export")
+                        } else AlertDialog.Builder(this).setTitle(if (encrypted) "Review task metadata before encryption" else "Review exact unencrypted export")
                             .setView(taskMetadataReviewView(payload))
                             .setNegativeButton("Back") { _, _ -> showTaskInbox() }
                             .setPositiveButton("Choose destination") { _, _ ->
-                                pendingTaskExport = TaskExport(entries, payload)
-                                runCatching { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                                    addCategory(Intent.CATEGORY_OPENABLE)
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_TITLE, "clydevibe-tasks.json")
-                                }, REQUEST_EXPORT_TASKS) }.onFailure {
-                                    pendingTaskExport = null
-                                    Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
+                                if (!encrypted) chooseTaskExportDocument(TaskExport(entries, payload))
+                                else requestTaskPassphrase("Protect task metadata") { password ->
+                                    Thread {
+                                        val envelope = try { EncryptedTaskMetadata.seal(payload, password) } finally { password.fill('\u0000') }
+                                        runOnUiThread {
+                                            if (isFinishing || isDestroyed) return@runOnUiThread
+                                            if (envelope == null || TaskInboxStore.load(this) != entries)
+                                                Toast.makeText(this, "Encryption failed or queue changed. Review again.", Toast.LENGTH_LONG).show()
+                                            else chooseTaskExportDocument(TaskExport(entries, envelope, encrypted = true))
+                                        }
+                                    }.start()
                                 }
                             }.show()
                     }.show()
@@ -6373,6 +6314,52 @@ jobs:
                         }
                     }.show()
             }.show()
+    }
+
+    private fun requestTaskPassphrase(title: String, accept: (CharArray) -> Unit) {
+        val input = EditText(this).apply {
+            hint = "Passphrase (16–256 characters)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            filters = arrayOf(android.text.InputFilter.LengthFilter(256))
+            isSaveEnabled = false
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(title)
+            .setMessage("Keep this passphrase separately from the file. ClydeVibe cannot recover it.")
+            .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Continue", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (input.length() !in 16..256) input.error = "Enter at least 16 characters."
+                else {
+                    val password = CharArray(input.length()) { input.text[it] }
+                    input.text.clear()
+                    dialog.dismiss()
+                    accept(password)
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun chooseTaskExportDocument(reviewed: TaskExport) {
+        if (pendingTaskExport != null || !taskExportCurrent(reviewed)) return
+        pendingTaskExport = reviewed
+        runCatching { startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (reviewed.encrypted) "application/octet-stream" else "application/json"
+            putExtra(Intent.EXTRA_TITLE, if (reviewed.encrypted) "clydevibe-tasks.cvenc" else "clydevibe-tasks.json")
+        }, REQUEST_EXPORT_TASKS) }.onFailure {
+            pendingTaskExport = null
+            Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun openEncryptedTaskImport() {
+        runCatching { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }, REQUEST_IMPORT_ENCRYPTED_TASKS) }.onFailure {
+            Toast.makeText(this, "Document picker unavailable.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun openTaskImport() {
@@ -6690,11 +6677,13 @@ jobs:
             setOnClickListener {
                 dialog.dismiss()
                 AlertDialog.Builder(this@MainActivity).setTitle("Task metadata portability")
-                    .setItems(arrayOf("Export selected requests", "Import reviewed file", "Export recovery review bundle")) { _, index ->
+                    .setItems(arrayOf("Export selected requests", "Import reviewed file", "Export recovery review bundle", "Export encrypted tasks", "Import encrypted tasks")) { _, index ->
                         when (index) {
                             0 -> selectTaskExport(entries.orEmpty())
                             1 -> openTaskImport()
                             2 -> selectTaskExport(entries.orEmpty(), recovery = true)
+                            3 -> selectTaskExport(entries.orEmpty(), encrypted = true)
+                            4 -> openEncryptedTaskImport()
                             else -> Unit
                         }
                     }.setNegativeButton("Back") { _, _ -> showTaskInbox() }.show()
@@ -7138,6 +7127,11 @@ jobs:
         val paused = check("Simulate workspace pause", handoffPreferences.getBoolean(ProviderFailoverState.KEY_PAUSED, false))
         val attempted = check("Simulate first destination already attempted")
         val cooling = check("Simulate next eligible destination cooling down")
+        val retryEnabled = check("Simulate owner-enabled retry")
+        val claimed = check("Simulate valid tracked owner claim")
+        val competing = check("Simulate competing claims")
+        val workspaceVerified = check("Simulate fresh, known Git identity")
+        val attempts = picker("Simulated previous attempts", listOf("1", "2", "3"))
         val output = TextView(this).apply { setPadding(0, (12 * dp).toInt(), 0, (8 * dp).toInt()) }
         panel.addView(Button(this).apply {
             text = "Simulate"
@@ -7151,7 +7145,23 @@ jobs:
                     result.tried?.let { appendLine("Simulated attempted: ${it.displayName}") }
                     result.cooling?.let { appendLine("Simulated cooldown: ${it.displayName}") }
                     appendLine("Suggested destination: ${result.candidate?.displayName ?: "None"}")
-                    append(result.explanation)
+                    appendLine(result.explanation)
+                    val now = System.currentTimeMillis()
+                    val guard = OwnershipFailoverGuard.check(OwnershipFailoverGuard.OwnershipState(
+                        "simulation", claimed.isChecked, now.takeIf { claimed.isChecked },
+                        competing.isChecked, paused.isChecked, false))
+                    val retry = OptInRetryPolicy.evaluate(OptInRetryPolicy.RetryConfig(enabled = retryEnabled.isChecked),
+                        result.failure, attempts.selectedItemPosition + 1,
+                        if (cooling.isChecked) now else 0L, now)
+                    val preflight = WorkspaceStatePreflight.evaluate(
+                        WorkspaceStatePreflight.captureIdentity(if (workspaceVerified.isChecked) "synthetic" else null,
+                            0, 0, 0, now), null, 1, 0L, now)
+                    appendLine("\nSimulated retry checks:")
+                    appendLine(guard.reason)
+                    appendLine(preflight.reason)
+                    appendLine(retry.reason)
+                    val eligible = retry.retryAllowed && guard.failoverAllowed && preflight.readyForResume && result.candidate != null
+                    append(if (eligible) "Synthetic checks passed; no action will execute." else "Synthetic checks block a retry.")
                 }
             }
         })

@@ -38,11 +38,11 @@ internal object LiveQuotaSignalDetector {
         val autoRetryEnabled: Boolean,
     )
 
-    private val MAX_AGE_MS = 300_000L // 5 minutes
+    private const val MAX_AGE_MS = 300_000L // 5 minutes
 
     /** Classify a provider output line into a failure class, or null if not a failure signal. */
     fun classifyOutputLine(line: String, observedAtMs: Long): Signal? {
-        if (line.isBlank() || observedAtMs <= 0L) return null
+        if (line.isBlank() || line.length > 1024 || observedAtMs <= 0L) return null
         val failure = ProviderFailoverPolicy.classify(line)
         if (failure == ProviderFailoverPolicy.FailureClass.UNKNOWN) return null
         return Signal(
@@ -50,7 +50,7 @@ internal object LiveQuotaSignalDetector {
             exitCode = null,
             observedAtMs = observedAtMs,
             sourceKind = null,
-            reason = line.take(256),
+            reason = "Classified provider output (${failure.name.lowercase()})",
         )
     }
 
@@ -62,15 +62,17 @@ internal object LiveQuotaSignalDetector {
         observedAtMs: Long,
         priorSignal: Signal?,
     ): Signal? {
-        if (observedAtMs <= 0L) return null
+        if (observedAtMs <= 0L || sourceKind == SessionKind.SHELL) return null
         val signal = priorSignal
-        if (exitCode != 0 && signal != null && signal.failureClass == ProviderFailoverPolicy.FailureClass.QUOTA) {
+        if (exitCode != 0 && signal != null && !isStale(signal, observedAtMs) &&
+            (signal.sourceKind == null || signal.sourceKind == sourceKind) &&
+            signal.failureClass == ProviderFailoverPolicy.FailureClass.QUOTA) {
             return Signal(
                 failureClass = ProviderFailoverPolicy.FailureClass.QUOTA,
                 exitCode = exitCode,
-                observedAtMs = observedAtMs,
+                observedAtMs = signal.observedAtMs,
                 sourceKind = sourceKind,
-                reason = signal.reason,
+                reason = "Recent quota-classified output followed by nonzero process exit",
             )
         }
         // Non-quota exit codes do not establish quota exhaustion.
@@ -83,15 +85,32 @@ internal object LiveQuotaSignalDetector {
         ) else null
     }
 
-    /** Classify a raw exit code into a failure class. */
+    /** Classify process exit status, not HTTP status; signal exits have unknown cause. */
     fun classifyExitCode(exitCode: Int): ProviderFailoverPolicy.FailureClass {
         return when {
-            exitCode == 429 -> ProviderFailoverPolicy.FailureClass.QUOTA
             exitCode in 1..126 -> ProviderFailoverPolicy.FailureClass.TOOL
             exitCode == 127 -> ProviderFailoverPolicy.FailureClass.PROVIDER
-            exitCode in 128..255 -> ProviderFailoverPolicy.FailureClass.NETWORK
             else -> ProviderFailoverPolicy.FailureClass.UNKNOWN
         }
+    }
+
+    /** Adapt the existing bounded PTY observation; no raw output is copied. */
+    fun fromRecent(recent: RecentProviderFailureSignals.Signal?, sourceKind: SessionKind): Signal? {
+        if (recent == null || recent.observedAtMs <= 0L || sourceKind == SessionKind.SHELL) return null
+        return Signal(recent.failure, null, recent.observedAtMs, sourceKind, null)
+    }
+
+    /** Combine a session's bounded output hint with its own recorded process exit. */
+    fun fromSessionResult(
+        sourceKind: SessionKind,
+        exitCode: Int?,
+        exitObservedAtMs: Long?,
+        recent: RecentProviderFailureSignals.Signal?,
+    ): Signal? {
+        val prior = fromRecent(recent, sourceKind)
+        if (exitCode == null) return prior
+        val exitedAt = exitObservedAtMs ?: return null
+        return recordExitResult(sourceKind, exitCode, exitedAt, prior)
     }
 
     /** Evaluate whether accumulated live evidence supports quota exhaustion.

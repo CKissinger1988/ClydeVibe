@@ -1,7 +1,7 @@
 # Claude interim handoff
 
 Append-only log kept by Claude while it works on ClydeVibe alongside Codex. Codex: read this when you resume, and
-move anything still relevant into `docs/CODEX_HANDOFF.md`. Nothing here is marked done unless it was verified, and the
+move anything still relevant into `AGENT_HANDOFF.md`. Nothing here is marked done unless it was verified, and the
 evidence is stated.
 
 ## How to use the signing status check
@@ -53,4 +53,6 @@ Blockers (owner action)
 - Add all four `CLYDEVIBE_TEST_*` secrets (a new test keystore is fine if the old one is gone; see android-ci.yml for how it is consumed), then re-run **Signing status** and expect READY.
 - Decide whether alpha builds should use the stable key. That makes every alpha update-compatible with the eventual stable release, but a leaked alpha pipeline would expose the stable key's signing power.
 
-Remaining roadmap work is tracked in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md` and `docs/CODEX_HANDOFF.md`.
+Remaining roadmap work is tracked in `docs/DEVELOPMENT_EXPANSION_ROADMAP.md` and `AGENT_HANDOFF.md`.
+
+2027-01-02: Subsequent handback and authenticated Copilot reconciliation are recorded in the canonical AGENT_HANDOFF.md, not duplicated here. The signing results above remain historical observations; do not infer current signing or device acceptance from them.

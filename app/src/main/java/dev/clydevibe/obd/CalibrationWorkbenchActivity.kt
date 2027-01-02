@@ -63,7 +63,7 @@ class CalibrationWorkbenchActivity : Activity() {
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         })
         root.addView(TextView(this).apply {
-            text = "Inspect and compare ECU/TCU calibration images without modifying them. This is a file-analysis tool, not an ECU flashing interface."
+            text = "Inspect and compare ECU/TCU calibration images or propose raw table edits as a data-only report. Images are never modified here."
             textSize = 13f
             setTextColor(0xFF9BAABD.toInt())
             setPadding(0, dp(8), 0, dp(12))
@@ -349,15 +349,123 @@ class CalibrationWorkbenchActivity : Activity() {
                         text = report; textSize = 11f; typeface = android.graphics.Typeface.MONOSPACE
                         setTextIsSelectable(true); setPadding(dp(12), dp(10), dp(12), dp(10))
                     }
-                    AlertDialog.Builder(this).setTitle("Raw table · read-only")
+                    AlertDialog.Builder(this).setTitle("Raw table · unscaled")
                         .setView(ScrollView(this).apply { addView(HorizontalScrollView(this@CalibrationWorkbenchActivity).apply { addView(view) }) })
                         .setNegativeButton("Close", null)
                         .setNeutralButton("Heatmap") { _, _ -> showRawHeatmap(table.values, report, "Raw values") }
-                        .setPositiveButton("Add to report") { _, _ ->
-                            details.text = details.text.toString() + "\n\n" + report
+                        .setPositiveButton("Actions") { _, _ ->
+                            AlertDialog.Builder(this).setTitle("Raw table actions")
+                                .setItems(arrayOf("Add table to inspection report", "Propose data-only edits")) { _, action ->
+                                    if (action == 0) details.text = details.text.toString() + "\n\n" + report
+                                    else editRawTable(selected, table, CalibrationEditPlan.create(table, selected.info.sizeBytes))
+                                }.setNegativeButton("Cancel", null).show()
                         }.show()
                     status.text = "Table decoded from digest-matched image."
                 }.onFailure { status.text = "Raw table unavailable: ${it.message ?: "invalid image or layout"}" }
+            }
+        }
+    }
+
+    private fun editRawTable(selected: SelectedFile, table: CalibrationRawTable.Table, plan: CalibrationEditPlan.Plan) {
+        if (selected !== original && selected !== modified) {
+            status.text = "Imported image changed. Inspect the table again."
+            return
+        }
+        val labels = listOf("Add a cell proposal", "Review and export proposal") +
+            plan.cells.map { "Remove R${it.row + 1} C${it.column + 1}: ${it.before} → ${it.after}" }
+        AlertDialog.Builder(this).setTitle("Raw edit proposal · ${plan.cells.size} cell(s)")
+            .setMessage("Data only. No image changes, verified units or safety limits.")
+            .setItems(labels.toTypedArray()) { _, index ->
+                when (index) {
+                    0 -> editRawCell(selected, table, plan)
+                    1 -> if (plan.cells.isEmpty()) {
+                        status.text = "Add at least one changed cell first."
+                        editRawTable(selected, table, plan)
+                    } else verifyEditPlan(selected, plan, false)
+                    else -> {
+                        val cell = plan.cells[index - 2]
+                        AlertDialog.Builder(this).setTitle("Remove proposed cell?")
+                            .setMessage("R${cell.row + 1} C${cell.column + 1}: ${cell.before} → ${cell.after}")
+                            .setNegativeButton("Cancel") { _, _ -> editRawTable(selected, table, plan) }
+                            .setPositiveButton("Remove") { _, _ ->
+                                editRawTable(selected, table, plan.copy(cells = plan.cells.filterIndexed { i, _ -> i != index - 2 }))
+                            }.show()
+                    }
+                }
+            }.setNegativeButton("Discard", null).show()
+    }
+
+    private fun editRawCell(selected: SelectedFile, table: CalibrationRawTable.Table, plan: CalibrationEditPlan.Plan) {
+        fun field(label: String, initial: String) = EditText(this).apply {
+            hint = label
+            setSingleLine(true)
+            setText(initial)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(12))
+        }
+        val row = field("Row (1-based)", "1")
+        val column = field("Column (1-based)", "1")
+        val value = field("New raw integer", "")
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), 0)
+            addView(row); addView(column); addView(value)
+        }
+        val range = CalibrationEditPlan.range(plan.spec.encoding)
+        val dialog = AlertDialog.Builder(this).setTitle("Propose raw cell")
+            .setMessage("${plan.spec.rows} × ${plan.spec.columns} · ${plan.spec.encoding.title}\nInteger range: ${range.first} to ${range.last}")
+            .setView(form).setNegativeButton("Back") { _, _ -> editRawTable(selected, table, plan) }
+            .setPositiveButton("Add", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val r = row.text.toString().toIntOrNull()
+                val c = column.text.toString().toIntOrNull()
+                val next = if (r == null || c == null || r !in 1..plan.spec.rows || c !in 1..plan.spec.columns) null
+                    else CalibrationEditPlan.add(plan, table, r - 1, c - 1, value.text.toString())
+                if (next == null) value.error = "Use an in-range integer and a distinct, changed cell."
+                else {
+                    dialog.dismiss()
+                    editRawTable(selected, table, next)
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun verifyEditPlan(selected: SelectedFile, plan: CalibrationEditPlan.Plan, exporting: Boolean) {
+        status.text = "Rechecking image digest and proposed layout…"
+        worker.execute {
+            val result = runCatching {
+                require(selected.file.length() == plan.size) { "Image size changed." }
+                val fresh = CalibrationRawTable.inspect(selected.file, plan.sha256, plan.spec)
+                val report = CalibrationEditPlan.report(plan, fresh, selected.file.length())
+                fresh to report
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (selected !== original && selected !== modified) {
+                    status.text = "Imported image changed. Proposal discarded."
+                    return@runOnUiThread
+                }
+                result.onSuccess { (fresh, report) ->
+                    status.text = "Proposal verified against the imported image digest."
+                    if (exporting) {
+                        details.text = details.text.toString() + "\n\n" + report
+                        exportTextReport(report)
+                    } else {
+                        val view = TextView(this).apply {
+                            text = report
+                            textSize = 12f
+                            typeface = android.graphics.Typeface.MONOSPACE
+                            setTextIsSelectable(true)
+                            setPadding(dp(12), dp(10), dp(12), dp(10))
+                        }
+                        AlertDialog.Builder(this).setTitle("Review proposed edits")
+                            .setView(ScrollView(this).apply { addView(view) })
+                            .setNegativeButton("Back") { _, _ -> editRawTable(selected, fresh, plan) }
+                            .setPositiveButton("Export report") { _, _ -> verifyEditPlan(selected, plan, true) }
+                            .show()
+                    }
+                }.onFailure { status.text = "Proposal rejected: ${it.message ?: "image or layout changed"}" }
             }
         }
     }
@@ -468,7 +576,10 @@ class CalibrationWorkbenchActivity : Activity() {
     }
 
     private fun exportReport() {
-        val report = details.text.toString()
+        exportTextReport(details.text.toString())
+    }
+
+    private fun exportTextReport(report: String) {
         if (report.isBlank()) return
         try {
             val file = File(cacheDir, "calibration-inspection-${System.currentTimeMillis()}.txt")

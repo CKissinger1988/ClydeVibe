@@ -75,6 +75,9 @@ class TerminalSession(
     private val failureSignals = RecentProviderFailureSignals()
     @Volatile var exitCode: Int? = null
         private set
+    /** Wall-clock time the PTY exit result was observed; paired with [exitCode]. */
+    @Volatile var exitObservedAtMs: Long? = null
+        private set
     @Volatile var userClosed: Boolean = false
         internal set
 
@@ -127,6 +130,8 @@ class TerminalSession(
         lastPtyWriteAtMs = 0L
         outputBytes = 0L
         failureSignals.reset()
+        exitObservedAtMs = null
+        exitCode = null
         try {
             val descriptor = ParcelFileDescriptor.adoptFd(master)
             pfd = descriptor
@@ -194,6 +199,7 @@ class TerminalSession(
                 Log.e(TAG, "Native PTY wait function is unavailable for session $id", e)
                 -1
             }
+            exitObservedAtMs = System.currentTimeMillis()
             exitCode = code
             mainHandler.post {
                 closeFd()
@@ -205,6 +211,11 @@ class TerminalSession(
     /** An advisory category must be explicitly reviewed before recording any outcome. */
     internal fun recentFailureSignalForReview(): RecentProviderFailureSignals.Signal? =
         failureSignals.recent(System.currentTimeMillis())
+
+    /** Output and exit evidence from this PTY only; returns bounded categories, never raw text. */
+    internal fun failureSignalForReview(nowMs: Long = System.currentTimeMillis()): LiveQuotaSignalDetector.Signal? =
+        LiveQuotaSignalDetector.fromSessionResult(kind, exitCode, exitObservedAtMs,
+            failureSignals.recent(nowMs))
 
     fun write(text: String) = write(text.toByteArray(Charsets.UTF_8))
 

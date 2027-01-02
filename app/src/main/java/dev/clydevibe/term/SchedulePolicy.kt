@@ -1,6 +1,9 @@
 package dev.clydevibe.term
 
-import dev.clydevibe.env.SessionKind
+import java.time.Instant
+import java.time.DateTimeException
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** Schedule policy — manages scheduled work windows for queued tasks.
  *
@@ -51,82 +54,58 @@ internal object SchedulePolicy {
     }
   }
 
-  /** Evaluate whether a task may start at the given time given its work windows. */
-  fun evaluateStart(
-    window: WorkWindow?,
-    nowMs: Long,
-  ): StartEvaluation {
-    return if (window == null) StartEvaluation(
-      allowed = false,
-      reason = "No work window defined for this task; owner must define one.",
-      nextEligibleAtMs = null,
-    ) else {
-      val isWithinWindow = window.startInstantMs <= nowMs && nowMs < window.endInstantMs
-      val isRepeating = window.repeat != null
-
-      if (isWithinWindow && isRepeating) {
-        StartEvaluation(
-          allowed = true,
-          reason = "Within scheduled work window.",
-          nextEligibleAtMs = null,
-        )
-      } else if (isWithinWindow && !isRepeating) {
-        StartEvaluation(
-          allowed = true,
-          reason = "Within one-shot work window.",
-          nextEligibleAtMs = null,
-        )
-      } else {
-        val next = computeNextRepeatingWindow(window, nowMs)
-        StartEvaluation(
-          allowed = false,
-          reason = "Current time outside scheduled work window. Next eligible at ${next?.toString() ?: "none defined"}.",
-          nextEligibleAtMs = next,
-        )
+  /** Evaluate an explicit window and local-calendar recurrences without preceding its anchor. */
+  fun evaluateStart(window: WorkWindow?, nowMs: Long): StartEvaluation {
+    if (window == null || nowMs !in 1..TaskWorkWindow.MAX_TIME ||
+      window.endInstantMs > TaskWorkWindow.MAX_TIME) return StartEvaluation(false, "No valid work window or clock.", null)
+    if (nowMs < window.startInstantMs) return StartEvaluation(false,
+      "Current time outside scheduled work window.", window.startInstantMs)
+    val repeat = window.repeat ?: RepeatRule.NONE
+    if (nowMs < window.endInstantMs) return StartEvaluation(true,
+      if (repeat == RepeatRule.NONE) "Within one-shot work window." else "Within scheduled work window.", null)
+    if (repeat == RepeatRule.NONE) return StartEvaluation(false, "Current time outside scheduled work window.", null)
+    if (repeat == RepeatRule.WEEKLY && window.dayOfWeek !in 1..7) return StartEvaluation(false,
+      "Invalid weekly work window.", null)
+    // Use the device local calendar and original anchor time. Preserve the elapsed duration;
+    // do not assume a calendar day always has exactly 24 hours.
+    return try {
+      val zone = ZoneId.systemDefault()
+      val anchor = Instant.ofEpochMilli(window.startInstantMs).atZone(zone)
+      val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+      val duration = window.endInstantMs - window.startInstantMs
+      fun monthly(date: LocalDate): LocalDate = date.withDayOfMonth(minOf(anchor.dayOfMonth, date.lengthOfMonth()))
+      fun at(date: LocalDate): Long = date.atTime(anchor.toLocalTime()).atZone(zone).toInstant().toEpochMilli()
+      fun previous(date: LocalDate): LocalDate = when (repeat) {
+        RepeatRule.DAILY -> date.minusDays(1)
+        RepeatRule.WEEKLY -> date.minusWeeks(1)
+        RepeatRule.MONTHLY -> monthly(date.withDayOfMonth(1).minusMonths(1))
+        RepeatRule.NONE -> date
       }
+      fun next(date: LocalDate): LocalDate = when (repeat) {
+        RepeatRule.DAILY -> date.plusDays(1)
+        RepeatRule.WEEKLY -> date.plusWeeks(1)
+        RepeatRule.MONTHLY -> monthly(date.withDayOfMonth(1).plusMonths(1))
+        RepeatRule.NONE -> date
+      }
+      var currentDate = when (repeat) {
+        RepeatRule.DAILY -> today
+        RepeatRule.WEEKLY -> today.minusDays(((today.dayOfWeek.value - window.dayOfWeek + 7) % 7).toLong())
+        RepeatRule.MONTHLY -> monthly(today)
+        RepeatRule.NONE -> today
+      }
+      if (at(currentDate) > nowMs) currentDate = previous(currentDate)
+      val current = at(currentDate)
+      if (current >= window.startInstantMs && current <= nowMs && nowMs - current < duration) {
+        StartEvaluation(true, "Within scheduled work window.", null)
+      } else {
+        val upcoming = at(next(currentDate)).takeIf { it > nowMs && it >= window.startInstantMs && it <= TaskWorkWindow.MAX_TIME }
+        StartEvaluation(false, "Current time outside scheduled work window.", upcoming)
+      }
+    } catch (_: DateTimeException) {
+      StartEvaluation(false, "Work window recurrence could not be evaluated.", null)
+    } catch (_: ArithmeticException) {
+      StartEvaluation(false, "Work window recurrence could not be evaluated.", null)
     }
-  }
-
-  /** Compute the next eligible time for a repeating work window. */
-  private fun computeNextRepeatingWindow(
-    window: WorkWindow,
-    nowMs: Long,
-  ): Long? {
-    return when {
-      window.repeat == RepeatRule.DAILY -> dailyNext(window, nowMs)
-      window.repeat == RepeatRule.WEEKLY -> weeklyNext(window, nowMs)
-      window.repeat == RepeatRule.MONTHLY -> monthlyNext(window, nowMs)
-      else -> null
-    }
-  }
-
-  private fun dailyNext(window: WorkWindow, nowMs: Long): Long? {
-    val calendar = java.util.Calendar.getInstance()
-    calendar.timeInMillis = nowMs
-    calendar.set(java.util.Calendar.HOUR_OF_DAY, 0)
-    calendar.set(java.util.Calendar.MINUTE, 0)
-    calendar.set(java.util.Calendar.SECOND, 0)
-    calendar.set(java.util.Calendar.MILLISECOND, 0)
-    val nextDay = calendar.timeInMillis + 24L * 60 * 60 * 1000
-    val startMod = window.startInstantMs % (24L * 60 * 60 * 1000)
-    val adjustment = (startMod - (nowMs % (24L * 60 * 60 * 1000)) + 24L * 60 * 60 * 1000) % (24L * 60 * 60 * 1000)
-    return nextDay + adjustment
-  }
-
-  private fun weeklyNext(window: WorkWindow, nowMs: Long): Long? {
-    val calendar = java.util.Calendar.getInstance()
-    calendar.timeInMillis = nowMs
-    calendar.set(java.util.Calendar.DAY_OF_WEEK, window.dayOfWeek)
-    calendar.set(java.util.Calendar.HOUR_OF_DAY, 0)
-    calendar.set(java.util.Calendar.MINUTE, 0)
-    calendar.set(java.util.Calendar.SECOND, 0)
-    calendar.set(java.util.Calendar.MILLISECOND, 0)
-    return calendar.timeInMillis + (7L * 24 * 60 * 60 * 1000 - (nowMs - calendar.timeInMillis))
-  }
-
-  private fun monthlyNext(window: WorkWindow, nowMs: Long): Long? {
-    // Simplified: next month same day
-    return nowMs + (30L * 24 * 60 * 60 * 1000 - (nowMs - (nowMs / (30L * 24 * 60 * 60 * 1000)) * (30L * 24 * 60 * 60 * 1000)))
   }
 
   /** Check whether a deadline instant has passed. */

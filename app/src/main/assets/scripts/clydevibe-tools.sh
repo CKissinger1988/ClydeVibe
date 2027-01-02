@@ -3,7 +3,7 @@
 set -e
 usage() { echo "clydevibe-tools doctor | list | check PROFILE | install core|lazygit|web|python|native|go|rust|java|database|mcp|llama|cloud|remote|all | update"; }
 pkg() { clydevibe-pkg install "$@"; }
-install_lazygit() {
+install_lazygit() (
   command -v lazygit >/dev/null 2>&1 && return 0
   case "$(uname -m)" in
     aarch64|arm64) arch=arm64 ;;
@@ -11,9 +11,10 @@ install_lazygit() {
     *) echo "No lazygit release for $(uname -m)." >&2; return 1 ;;
   esac
   tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
   curl -fsSL https://github.com/jesseduffield/lazygit/releases/latest/download/checksums.txt -o "$tmp/checksums.txt"
   line="$(grep "  lazygit_.*_linux_${arch}.tar.gz$" "$tmp/checksums.txt" | head -n 1)"
-  [ -n "$line" ] || { echo "No lazygit archive for Linux ${arch}." >&2; rm -rf "$tmp"; return 1; }
+  [ -n "$line" ] || { echo "No lazygit archive for Linux ${arch}." >&2; return 1; }
   expected="${line%% *}"
   archive="${line##* }"
   version="${archive#lazygit_}"
@@ -22,8 +23,7 @@ install_lazygit() {
   printf '%s  %s\n' "$expected" "$tmp/$archive" | sha256sum -c -
   tar -xzf "$tmp/$archive" -C "$tmp" lazygit
   install -m 755 "$tmp/lazygit" /usr/local/bin/lazygit
-  rm -rf "$tmp"
-}
+)
 check_profile() {
   if [ "$1" = all ]; then
     failed=0

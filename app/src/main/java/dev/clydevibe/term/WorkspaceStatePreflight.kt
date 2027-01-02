@@ -72,7 +72,13 @@ internal object WorkspaceStatePreflight {
         val checkpointStale = when {
             checkpointAgeMs == -1L -> false
             checkpointAgeMs < 0L -> true
-            else -> nowMs - checkpointAgeMs > MAX_AGE_MS
+            else -> checkpointAgeMs > MAX_AGE_MS
+        }
+
+        if (identity.headCommit.isNullOrBlank() || isStale(identity, nowMs) ||
+            (previousIdentity != null && isStale(previousIdentity, nowMs))) {
+            return PreflightResult(false, "Workspace identity is unavailable or stale; refresh before resume.",
+                true, workspaceChanged, checkpointStale)
         }
 
         // Guard 1: workspace changed since preflight capture -> require review

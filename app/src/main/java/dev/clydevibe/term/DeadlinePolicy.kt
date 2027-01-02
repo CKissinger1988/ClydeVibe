@@ -23,6 +23,7 @@ internal object DeadlinePolicy {
     init {
       require(taskRevisionId.isNotBlank()) { "taskRevisionId must not be blank" }
       require(deadlineInstantMs > 0L) { "deadlineInstantMs must be positive" }
+      require(blockedAtMs == null || blockedAtMs > 0L) { "blockedAtMs must be positive when set" }
       require(description == null || description.length <= 128) {
         "description must be <= 128 chars"
       }
@@ -51,6 +52,7 @@ internal object DeadlinePolicy {
 
   /** Evaluate a deadline against current time. */
   fun evaluate(deadline: Deadline, nowMs: Long): Evaluation {
+    require(nowMs > 0L) { "nowMs must be positive" }
     val passed = nowMs >= deadline.deadlineInstantMs
     val timeRemaining = if (!passed) deadline.deadlineInstantMs - nowMs else null
 

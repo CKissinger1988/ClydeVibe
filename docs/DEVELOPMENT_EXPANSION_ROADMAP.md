@@ -629,7 +629,7 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 **Manual continuity** — In Agent Operations, choose "Review with another agent" for an unfinished task. Edit the task title and note, review the redacted preview, then open a separate tab with local Needs review metadata. The original session stays unchanged. No prompt is sent and no process is resumed. Handoff order in Agent Operations saves eligible destinations and their order locally. Pause blocks manual handoffs while keeping the order. The picker starts after the current agent, wraps once and excludes the source and shell. Live quota detection, automatic routing, full checkpoint persistence, ownership, retry controls, workspace checks and hardware acceptance remain open. See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for scoped verification.
 
 **Phase 14/15 policy modules implemented (2027-01-02)** — Pure `dev.clydevibe.term` metadata-only units:
-- `LiveQuotaSignalDetector` — live quota signal detection from provider output lines and exit codes (429 → QUOTA), 5-minute signal age bound, advisory only
+- `LiveQuotaSignalDetector` — advisory quota classification from bounded provider output; process exit codes alone do not establish quota, 5-minute signal age bound, advisory only
 - `OptInRetryPolicy` — opt-in automatic retry with bounded config (maxAttempts 1..10, min/max cooldown), quota-only failures, disabled by default, owner must opt in
 - `OwnershipFailoverGuard` — single active owner claim, no competing claims, no owner-paused failover, no unresolved legacy conflicts; fails closed on any guard failure
 - `WorkspaceStatePreflight` — Git diff state (HEAD, staged, tracked, changed-path counts), active sessions, checkpoint age (5-minute staleness), never writes to Git/workspace
@@ -655,7 +655,7 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
   - Handoff order now exposes temporary usage and provider guidance. Default cost and capability evidence is unverified. Provider-reported cost capture and verified recommendations remain open pending evidence integration and Android acceptance.
 
 **Phase 14/15 policy modules implemented (2027-01-02)** — Pure `dev.clydevibe.term` metadata-only policy units with local CI confirmation (run 53250521153 local Termux pass):
-- `LiveQuotaSignalDetector` — live quota signal detection from provider output and exit codes (429 → QUOTA), 5-minute signal age bound, advisory only
+- `LiveQuotaSignalDetector` — advisory quota classification from bounded provider output; process exit codes alone do not establish quota, 5-minute signal age bound, advisory only
 - `OptInRetryPolicy` — opt-in automatic retry with bounded config (maxAttempts 1..10, min/max cooldown), quota-only failures, disabled by default, owner must opt in
 - `OwnershipFailoverGuard` — single active owner claim, no competing claims, no owner-paused failover, no unresolved legacy conflicts; fails closed on any guard failure
 - `WorkspaceStatePreflight` — Git diff state (HEAD, staged, tracked, changed-path counts), active sessions, checkpoint age (5-minute staleness), never writes to Git/workspace
@@ -877,3 +877,25 @@ Agent operations now offers opt-in per-directory Git path, line and protected-ar
 
 ### Progress — Android instrumentation execution
 The Android device panel and CLI can run an explicitly selected installed instrumentation component on an authorized device. Results require a recognized passing test count and completion marker. Device-side test installation, coverage and physical acceptance remain required.
+
+### Progress — remote project file organization
+Remote browsing now offers explicit folder creation and same-directory rename of a fully previewed regular text file, with trusted SSH, no-follow traversal, digest revalidation and atomic no-overwrite publication. Unsupported or ambiguous outcomes require manual inspection.
+
+### Progress — encrypted task metadata transfer
+The task inbox can export reviewed selected-task metadata as a passphrase-protected authenticated encrypted file and import it through the existing document provider flow. Cloud storage is available through the owner's Android provider. Imported tasks require explicit fresh review and receive local identities. Continuous synchronization and conflict merging remain open.
+### Progress — offline raw table edit proposals
+The calibration workbench supports explicitly reviewed, data-only proposals for user-defined raw integer table cells in an imported binary. It validates encoding ranges and binds the report to the exact image digest, size, layout and original values, with a fresh digest check before export. Reports show file offsets and encoded before/after bytes. No image modification, checksum verification, ECU communication or flashing is implemented. Trusted map definitions, physical scaling, vendor checksum validation and programming acceptance remain open.
+### Instrumentation result evidence
+The Android device workflow retains bounded, digest-checked instrumentation result metadata for the exact serial and component. Unconfirmed results remain explicit. No raw runner output or logcat is retained. Host mock tests cover the report and history; physical device acceptance remains pending.
+
+### Handback regression repair — 2027-01-02
+The Work, Agents and Activity menu actions now open the actual task inbox, Agent Operations Center and agent activity timeline respectively. Permanently disabled feature placeholders were removed rather than treating absent controls as progressive disclosure; existing workspace and profile access remains. The handoff picker adapts existing bounded line-category observations into the live quota policy without retaining diagnostic text, changing routing gates, or starting a session. A nonzero process exit cannot independently establish HTTP quota or network failure, and an older or different-provider observation cannot be refreshed by an exit. Automatic retry, verified quota APIs, full policy UI integration and physical acceptance remain open.
+The handback also fixes broken Kotlin test API references and recovers the existing independent-review evidence regression suite. New schedule policy recurrence uses local calendar anchors, month-end clamping and inclusive/exclusive boundaries; expired budget observations no longer count toward the next period. Source-session policy evidence binds distinct task revision and session identities, artifact policy rejects invalid hexadecimal digests and future timestamps, and failure/metadata changes are explicitly not proof of progress. These remain policy-level changes where runtime wiring is absent. The optional lazygit installer cleans its temporary download directory on error; runtime revision 24 refreshes that asset. Exact Android CI and owner acceptance remain required.
+The existing failover rehearsal now also exercises retry cooldown, ownership and workspace freshness policy with explicitly synthetic inputs. Retry timestamps use epoch time, checkpoint age is treated as a duration, and missing identity/claim evidence blocks the simulated retry. No actual retry or provider action is dispatched from the rehearsal. Real opt-in continuation and verified provider/workspace evidence remain required.
+
+### Authenticated cloud-session reconciliation
+The overnight Copilot work overlaps the initial handback fixes. Recover missing bounded ADB and Git-helper process-group cleanup and date recurrence exception/boundary handling, while retaining advisory-only quota behavior and explicit approval gates. Runtime revision 25 refreshes repaired helpers. Targeted helper suites passed; exact Android CI found a single incorrect five-minute expiry expectation in 1,339 tests, now corrected. No complete roadmap phase or device acceptance is claimed.
+
+### Combined handback integration
+Independent feature branch Android CI passed. Combined tree retains the remote organization, encrypted transfer, offline raw proposal and instrumentation evidence enhancements together with the Copilot reconciliation. Runtime revision 26 supersedes both independent asset revisions. Combined Android CI and physical acceptance are still required.
+Remote organization now isolates its mutation runner from ordinary browsing and explicitly reports uncertainty after interrupted or unconfirmed changes. The instrumentation real-timeout regression checks child cleanup without shortening production timeout. The source-session evidence policy is connected to the handoff review using current-revision and process-bound, bounded PTY activity/exit timestamps; previous-revision quota hints are suppressed. This is not a provider-authenticated result or automatic failover.
