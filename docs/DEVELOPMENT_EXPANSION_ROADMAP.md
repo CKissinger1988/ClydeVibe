@@ -665,9 +665,9 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 - Each module has focused JUnit4 tests; all compile cleanly via `lab-build :app:compileDebugKotlin`
 
 **Phase 18 policy modules (2027-01-02)** — Pure `dev.clydevibe.term` metadata-only units:
-- `SchedulePolicy` — work window definitions (one-shot/repeating daily/weekly/monthly), start evaluation, next-eligible-time computation; connected to TaskInbox.Entry.schedulePolicy and evaluated in TaskInbox.prepare()
-- `DeadlinePolicy` — deadline tracking with status (ON_TRACK/AT_RISK/BLOCKED/PASSED), 10-minute staleness guard; connected to TaskInbox.Entry.deadlinePolicy and exposed via advisory TaskInbox.deadlineEvaluation()
-- `ChangeBudgetPolicy` — owner-configurable file/line/project change budgets with period reset, exceeded-limit reporting; connected to TaskInbox.Entry.changeBudget and exposed via TaskInbox.changeBudgetEvaluation()
+- `SchedulePolicy` — work window definitions (one-shot/repeating daily/weekly/monthly), start evaluation, next-eligible-time computation; connected to TaskInbox.Entry.schedulePolicy and evaluated in TaskInbox.prepare() to block preparation outside the work window. UI wired into MainActivity.editInboxEntry() and editInboxSchedule().
+- `DeadlinePolicy` — deadline tracking with status (ON_TRACK/AT_RISK/BLOCKED/PASSED), 10-minute staleness guard; connected to TaskInbox.Entry.deadlinePolicy and exposed via advisory TaskInbox.deadlineEvaluation(). UI wired into MainActivity.editInboxEntry() and displayed in showTaskInbox() entry rows.
+- `ChangeBudgetPolicy` — owner-configurable file/line/project change budgets with period reset, exceeded-limit reporting; connected to TaskInbox.Entry.changeBudget and exposed via TaskInbox.changeBudgetEvaluation(). UI wired into MainActivity.editInboxEntry() and displayed in showTaskInbox() entry rows.
 - `IndependentReview` — structured independent review records with Verdict options (GO/PAUSE/HOLD/REVIEW/ABORT), guard-based decision logic, advisory only, no state mutation
 - Each module has focused JUnit4 tests; all compile cleanly via `lab-build :app:compileDebugKotlin`
 - TaskInbox encode/decode round-trips verified for SchedulePolicy, DeadlinePolicy, and ChangeBudgetPolicy fields. Android CI verification and owner UI acceptance remain required.

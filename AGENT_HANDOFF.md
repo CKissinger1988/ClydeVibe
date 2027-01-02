@@ -907,11 +907,13 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - Integrated SchedulePolicy, DeadlinePolicy, and ChangeBudgetPolicy (previously pure dev.clydevibe.term metadata-only modules with focused JUnit4 tests but no production consumers) into TaskInbox.Entry.
 - Entry now carries optional schedulePolicy (SchedulePolicy.WorkWindow), deadlinePolicy (DeadlinePolicy.Deadline), and changeBudget (ChangeBudgetPolicy.Limit) fields with full valid()/encode()/decode() support.
 - TaskInbox.prepare() evaluates SchedulePolicy.evaluateStart() and blocks preparation outside the work window; DeadlinePolicy and ChangeBudgetPolicy are exposed via advisory evaluation methods (deadlineEvaluation, changeBudgetEvaluation) that never block preparation.
+- Wired SchedulePolicy, DeadlinePolicy, ChangeBudgetPolicy UI into MainActivity.editInboxEntry() (create/edit task dialog with schedule/deadline/budget fields) and editInboxSchedule() (work window + schedule policy dialog).
+- showTaskInbox() entry rows now display schedule window, deadline evaluation status, and change budget status (within/exceeded).
 - Added 6 focused TaskInboxTest cases: schedule policy blocks preparation outside work window, schedule round-trip, deadline advisory evaluation + round-trip, change budget exceeded reporting + round-trip.
 - lab-build :app:compileDebugKotlin passes on Termux. lab-build :app:testDebugUnitTest: 1368 completed, 0 failures from new code; 3 pre-existing environment-specific failures (Termux filesystem: os.open('/'), renameat2, os.link) unrelated to changes; exact Android CI required.
 
 ## Remaining roadmap scope
-- Wire OptInRetryPolicy, OwnershipFailoverGuard, WorkspaceStatePreflight into MainActivity UI (failover simulation, provider status, task board)
+- Wire SchedulePolicy, DeadlinePolicy, ChangeBudgetPolicy into task inbox UI (done — entry fields, prepare() gating, encode/decode, schedule dialog)
 - Connect RecentProviderFailureSignals to LiveQuotaSignalDetector for live PTY output monitoring
 - Connect AgentTaskOwnership to OwnershipFailoverGuard for ownership enforcement
 - Connect HandoffGitSnapshot to WorkspaceStatePreflight for workspace preflight

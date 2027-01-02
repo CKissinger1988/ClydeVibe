@@ -108,6 +108,9 @@ import dev.clydevibe.term.OwnershipFailoverGuard
 import dev.clydevibe.term.WorkspaceStatePreflight
 import dev.clydevibe.term.WorkspaceUxPolicy
 import dev.clydevibe.term.TaskTimeSummary
+import dev.clydevibe.term.SchedulePolicy
+import dev.clydevibe.term.DeadlinePolicy
+import dev.clydevibe.term.ChangeBudgetPolicy
 import dev.clydevibe.term.TaskIntake
 import dev.clydevibe.term.TaskReadiness
 import dev.clydevibe.term.TaskInboxStore
@@ -5706,6 +5709,125 @@ jobs:
         if (entry?.criteria?.isNotEmpty() == true) form.addView(TextView(this).apply {
             text = "Changing the task text clears prior criterion evidence and verdicts for review again."
         })
+        form.addView(TextView(this).apply {
+            text = "Scheduling (advisory; does not auto-run):"
+        })
+        val repeatOptions = listOf("None", "Daily", "Weekly", "Monthly")
+        val scheduleRepeat = Spinner(this).apply {
+            contentDescription = "Schedule repeat rule"
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, repeatOptions)
+            setSelection(entry?.schedulePolicy?.repeat?.let { when (it) {
+                SchedulePolicy.RepeatRule.DAILY -> 1
+                SchedulePolicy.RepeatRule.WEEKLY -> 2
+                SchedulePolicy.RepeatRule.MONTHLY -> 3
+                SchedulePolicy.RepeatRule.NONE -> 0
+            } } ?: 0)
+        }
+        val scheduleStart = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Start YYYY-MM-DDThh:mm:ss±hh:mm (blank = none)"
+            entry?.schedulePolicy?.startInstantMs?.let { setText(TaskWorkWindow.format(it)) }
+        }
+        val scheduleEnd = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "End YYYY-MM-DDThh:mm:ss±hh:mm (blank = none)"
+            entry?.schedulePolicy?.endInstantMs?.let { setText(TaskWorkWindow.format(it)) }
+        }
+        val scheduleDay = Spinner(this).apply {
+            contentDescription = "Schedule day of week"
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Daily (0)", "Mon (1)", "Tue (2)", "Wed (3)", "Thu (4)", "Fri (5)", "Sat (6)", "Sun (7)"))
+            setSelection(entry?.schedulePolicy?.dayOfWeek ?: 0)
+        }
+        val scheduleDesc = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Schedule description (optional)"
+            setText(entry?.schedulePolicy?.description.orEmpty())
+        }
+        form.addView(scheduleRepeat)
+        form.addView(scheduleStart)
+        form.addView(scheduleEnd)
+        form.addView(scheduleDay)
+        form.addView(scheduleDesc)
+        form.addView(TextView(this).apply {
+            text = "Deadline (advisory; owner review only):"
+        })
+        val deadlineInstant = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Deadline YYYY-MM-DDThh:mm:ss±hh:mm (blank = none)"
+            entry?.deadlinePolicy?.deadlineInstantMs?.let { setText(TaskWorkWindow.format(it)) }
+        }
+        val deadlineDesc = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Deadline description (optional)"
+            setText(entry?.deadlinePolicy?.description.orEmpty())
+        }
+        val deadlinePriority = Spinner(this).apply {
+            contentDescription = "Deadline priority agent kind"
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                SessionKind.entries.map { it.displayName })
+            setSelection(entry?.deadlinePolicy?.priority?.let { SessionKind.entries.indexOf(it) } ?: 0)
+        }
+        val deadlineBlocked = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Blocked at ms (blank = not blocked)"
+            entry?.deadlinePolicy?.blockedAtMs?.let { setText(it.toString()) }
+        }
+        form.addView(deadlineInstant)
+        form.addView(deadlineDesc)
+        form.addView(deadlinePriority)
+        form.addView(deadlineBlocked)
+        form.addView(TextView(this).apply {
+            text = "Change budget (advisory; owner review only):"
+        })
+        val budgetCategory = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Category e.g. files/lines/protected-paths"
+            setText(entry?.changeBudget?.category.orEmpty())
+        }
+        val budgetLimit = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "Limit count"
+            setText(entry?.changeBudget?.limit.toString().orEmpty())
+        }
+        val budgetCurrent = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "Current count"
+            setText(entry?.changeBudget?.currentCount.toString().orEmpty())
+        }
+        val budgetPeriod = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Period reset epoch ms"
+            setText(entry?.changeBudget?.periodInstantMs.toString().orEmpty())
+        }
+        val budgetDesc = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Budget description (optional)"
+            setText(entry?.changeBudget?.description.orEmpty())
+        }
+        val budgetEnabled = CheckBox(this).apply {
+            text = "Enabled"
+            isChecked = entry?.changeBudget?.isEnabled ?: true
+        }
+        form.addView(budgetCategory)
+        form.addView(budgetLimit)
+        form.addView(budgetCurrent)
+        form.addView(budgetPeriod)
+        form.addView(budgetDesc)
+        form.addView(budgetEnabled)
         val editor = AlertDialog.Builder(this).setTitle(if (entry == null) "New queued task" else "Edit queued task")
             .setView(form).setNegativeButton("Back") { _, _ -> showTaskInbox() }
             .setPositiveButton("Save", null).show()
@@ -5713,12 +5835,67 @@ jobs:
             val now = System.currentTimeMillis()
             val text = task.text.toString().trim()
             val selected = priorities[priority.selectedItemPosition]
-            val next = if (entry == null) TaskInbox.create(text, selected, now) else TaskInbox.edit(entry, text, selected, now)
-            if (next == null || !updateInbox(entry, next)) {
+            val base = if (entry == null) TaskInbox.create(text, selected, now) else TaskInbox.edit(entry, text, selected, now)
+            if (base == null) {
                 Toast.makeText(this, "Request not saved. Use up to 4,000 single-line characters without credentials; check queue capacity.", Toast.LENGTH_LONG).show()
             } else {
-                editor.dismiss()
-                showTaskInbox()
+                var updated = base
+                // Schedule policy
+                val repeatRule = when (scheduleRepeat.selectedItemPosition) {
+                    1 -> SchedulePolicy.RepeatRule.DAILY
+                    2 -> SchedulePolicy.RepeatRule.WEEKLY
+                    3 -> SchedulePolicy.RepeatRule.MONTHLY
+                    else -> SchedulePolicy.RepeatRule.NONE
+                }
+                val startMs = TaskWorkWindow.parse(scheduleStart.text.toString())
+                val endMs = TaskWorkWindow.parse(scheduleEnd.text.toString())
+                val scheduleDescText = scheduleDesc.text.toString().trim()
+                val scheduleDay = when (scheduleDay.selectedItemPosition) {
+                    1 -> 1; 2 -> 2; 3 -> 3; 4 -> 4; 5 -> 5; 6 -> 6; 7 -> 7; else -> 0
+                }
+                val scheduleWindow = if (startMs != null && endMs != null) {
+                    SchedulePolicy.WorkWindow(startMs, endMs, scheduleDay,
+                        scheduleDescText.takeIf { it.isNotEmpty() }, repeatRule)
+                } else null
+                updated = updated.copy(schedulePolicy = scheduleWindow, updatedAt = now)
+                // Deadline policy
+                val deadlineMs = TaskWorkWindow.parse(deadlineInstant.text.toString())
+                val deadlineDescText = deadlineDesc.text.toString().trim()
+                val deadlineKind = SessionKind.entries[deadlinePriority.selectedItemPosition]
+                val deadlineBlockedText = deadlineBlocked.text.toString().trim()
+                val deadlineBlockedMs = if (deadlineBlockedText.isNotBlank()) deadlineBlockedText.toLongOrNull() else null
+                val deadlinePolicy = if (deadlineMs != null && entry != null) {
+                    DeadlinePolicy.Deadline(entry.id, deadlineMs,
+                        deadlineKind.takeIf { it != SessionKind.SHELL }, deadlineDescText.takeIf { it.isNotEmpty() },
+                        deadlineBlockedMs)
+                } else null
+                updated = updated.copy(deadlinePolicy = deadlinePolicy, updatedAt = now)
+                // Change budget policy
+                val budgetCat = budgetCategory.text.toString().trim()
+                val budgetLimitText = budgetLimit.text.toString().trim()
+                val budgetCurrentText = budgetCurrent.text.toString().trim()
+                val budgetPeriodText = budgetPeriod.text.toString().trim()
+                val budgetDescText = budgetDesc.text.toString().trim()
+                val budgetPol = if (budgetCat.isNotBlank() && budgetLimitText.isNotBlank() &&
+                    budgetCurrentText.isNotBlank() && budgetPeriodText.isNotBlank()) {
+                    val limitVal = budgetLimitText.toIntOrNull() ?: -1
+                    val currentVal = budgetCurrentText.toIntOrNull() ?: -1
+                    val periodVal = budgetPeriodText.toLongOrNull() ?: -1L
+                    if (limitVal < 0 || currentVal < 0 || periodVal <= 0) null else
+                        ChangeBudgetPolicy.Limit(budgetCat, limitVal, budgetDescText.takeIf { it.isNotEmpty() },
+                            currentVal, periodVal, budgetEnabled.isChecked)
+                } else null
+                if (budgetPol == null && budgetCat.isNotEmpty()) {
+                    Toast.makeText(this, "Invalid change budget: category, limit, current count and period are required.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                updated = updated.copy(changeBudget = budgetPol, updatedAt = now)
+                if (!updateInbox(entry, updated)) {
+                    Toast.makeText(this, "Request not saved. Use up to 4,000 single-line characters without credentials; check queue capacity.", Toast.LENGTH_LONG).show()
+                } else {
+                    editor.dismiss()
+                    showTaskInbox()
+                }
             }
         }
     }
@@ -5961,18 +6138,66 @@ jobs:
         val earliest = field("Earliest preparation (inclusive)", entry.schedule.earliest)
         val latest = field("Window ends (exclusive)", entry.schedule.latest)
         val deadline = field("Deadline", entry.schedule.deadline)
+        panel.addView(TextView(this).apply { text = "Schedule policy (gates preparation when set):" })
+        val schedRepeat = Spinner(this).apply {
+            contentDescription = "Schedule repeat rule"
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("None", "Daily", "Weekly", "Monthly"))
+            setSelection(entry.schedulePolicy?.repeat?.let { when (it) {
+                SchedulePolicy.RepeatRule.DAILY -> 1
+                SchedulePolicy.RepeatRule.WEEKLY -> 2
+                SchedulePolicy.RepeatRule.MONTHLY -> 3
+                SchedulePolicy.RepeatRule.NONE -> 0
+            } } ?: 0)
+        }
+        panel.addView(schedRepeat)
+        val schedStart = field("Schedule start (inclusive)", entry.schedulePolicy?.startInstantMs)
+        val schedEnd = field("Schedule end (exclusive)", entry.schedulePolicy?.endInstantMs)
+        val schedDay = Spinner(this).apply {
+            contentDescription = "Schedule day of week"
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Daily (0)", "Mon (1)", "Tue (2)", "Wed (3)", "Thu (4)", "Fri (5)", "Sat (6)", "Sun (7)"))
+            setSelection(entry.schedulePolicy?.dayOfWeek ?: 0)
+        }
+        panel.addView(schedDay)
+        val schedDesc = EditText(this).apply {
+            setSingleLine(true)
+            isSaveEnabled = false
+            hint = "Schedule description (optional)"
+            setText(entry.schedulePolicy?.description.orEmpty())
+            panel.addView(this)
+        }
         val dialog = AlertDialog.Builder(this).setTitle("Work window and deadline")
             .setView(ScrollView(this).apply { addView(panel) })
             .setNegativeButton("Back") { _, _ -> showTaskInbox() }.setPositiveButton("Save", null).show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val fields = listOf(earliest, latest, deadline)
+            val fields = listOf(earliest, latest, deadline, schedStart, schedEnd)
             val parsed = fields.map { TaskWorkWindow.parse(it.text.toString()) }
             if (fields.indices.any { fields[it].text.isNotBlank() && parsed[it] == null }) {
                 Toast.makeText(this, "Use a valid date and time with a UTC offset.", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
+            val repeatRule = when (schedRepeat.selectedItemPosition) {
+                1 -> SchedulePolicy.RepeatRule.DAILY
+                2 -> SchedulePolicy.RepeatRule.WEEKLY
+                3 -> SchedulePolicy.RepeatRule.MONTHLY
+                else -> SchedulePolicy.RepeatRule.NONE
+            }
+            val dayOfWeek = when (schedDay.selectedItemPosition) {
+                1 -> 1; 2 -> 2; 3 -> 3; 4 -> 4; 5 -> 5; 6 -> 6; 7 -> 7; else -> 0
+            }
+            val scheduleWindow = if (parsed[3] != null && parsed[4] != null) {
+                val s = parsed[3]!!; val e = parsed[4]!!
+                if (e <= s) null else
+                    SchedulePolicy.WorkWindow(s, e, dayOfWeek,
+                        schedDesc.text.toString().trim().takeIf { it.isNotEmpty() }, repeatRule)
+            } else null
+            if (parsed[3] != null && parsed[4] != null && scheduleWindow == null) {
+                Toast.makeText(this, "Schedule end must follow start.", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
             val next = TaskInbox.changeSchedule(entry, TaskWorkWindow.Schedule(parsed[0], parsed[1], parsed[2]),
-                System.currentTimeMillis())
+                System.currentTimeMillis())?.copy(schedulePolicy = scheduleWindow, updatedAt = System.currentTimeMillis())
             if (next == null || !updateInbox(entry, next)) {
                 Toast.makeText(this, "Invalid window or task changed. End must follow start.", Toast.LENGTH_LONG).show()
             } else {
@@ -6853,6 +7078,19 @@ jobs:
                         appendLine("${entry.priority.name.lowercase()} · ${entry.state.name.lowercase()} · added ${AgentTaskHealth.labelAge(entry.createdAt, System.currentTimeMillis())}")
                         appendLine(entry.text)
                         entry.repeat?.let { appendLine("Repeat: ${it.name.lowercase()}") }
+                        entry.schedulePolicy?.let { sp ->
+                            appendLine("Schedule: ${TaskWorkWindow.format(sp.startInstantMs)}–${TaskWorkWindow.format(sp.endInstantMs)} · " +
+                                "repeat ${sp.repeat?.name?.lowercase() ?: "none"} · day ${sp.dayOfWeek} · ${sp.description.orEmpty()}")
+                        }
+                        entry.deadlinePolicy?.let { dp ->
+                            val eval = TaskInbox.deadlineEvaluation(entry, System.currentTimeMillis())
+                            appendLine("Deadline: ${TaskWorkWindow.format(dp.deadlineInstantMs)} · " +
+                                "${eval?.status?.name?.lowercase()?.replace('_', ' ') ?: "n/a"} · ${dp.description.orEmpty()}")
+                        }
+                        entry.changeBudget?.let { cb ->
+                            val result = TaskInbox.changeBudgetEvaluation(listOf(cb), System.currentTimeMillis())
+                            appendLine("Budget: ${cb.category} ${cb.currentCount}/${cb.limit} · ${if (result.withinBudget) "within" else "EXCEEDED"} · ${cb.description.orEmpty()}")
+                        }
                         val timing = TaskWorkWindow.review(entry.schedule, entry.updatedAt, System.currentTimeMillis(),
                             blockers.isNotEmpty(), entry.state == TaskInbox.State.COMPLETE)
                         timingSummary(entry, timing).takeIf { it.isNotBlank() }?.let { appendLine(it) }
