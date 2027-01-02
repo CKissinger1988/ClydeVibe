@@ -902,3 +902,18 @@ Phase 17–20: Provider capability policy, offline request queue, handoff resume
 - Fresh fetch confirmed main `1978e8cd` and canonical continuation `7e74d92a` (PR #504). Created isolated `ClydeVibe-roadmap-resume` worktree; preserved original `~/ClydeVibe` main and its two modified documentation files. No physical device work.
 - Exact Android CI 53324427755 compiled and ran 1,363 JVM tests; one failed at BuildEnvironmentSnapshotTest line 170. The privacy fixture had a stale top-level whitelist after the bounded `runOutcome` enum was added. Corrected to assert exact schema on the original JSON object while retaining every privacy assertion. Focused local test initiated; exact branch CI required before merge.
 - Owner-authorized parallel claims in isolated worktrees: resolver-backed dependency workflow increment and remote provenance increment. Root owns integration, snapshot fixture, CI and canonical documentation. All roadmap requirements and owner acceptance gates remain in scope.
+
+## TaskInbox integration of Phase 19-20 policy modules — 2027-01-02
+- Integrated SchedulePolicy, DeadlinePolicy, and ChangeBudgetPolicy (previously pure dev.clydevibe.term metadata-only modules with focused JUnit4 tests but no production consumers) into TaskInbox.Entry.
+- Entry now carries optional schedulePolicy (SchedulePolicy.WorkWindow), deadlinePolicy (DeadlinePolicy.Deadline), and changeBudget (ChangeBudgetPolicy.Limit) fields with full valid()/encode()/decode() support.
+- TaskInbox.prepare() evaluates SchedulePolicy.evaluateStart() and blocks preparation outside the work window; DeadlinePolicy and ChangeBudgetPolicy are exposed via advisory evaluation methods (deadlineEvaluation, changeBudgetEvaluation) that never block preparation.
+- Added 6 focused TaskInboxTest cases: schedule policy blocks preparation outside work window, schedule round-trip, deadline advisory evaluation + round-trip, change budget exceeded reporting + round-trip.
+- lab-build :app:compileDebugKotlin passes on Termux. lab-build :app:testDebugUnitTest: 1368 completed, 0 failures from new code; 3 pre-existing environment-specific failures (Termux filesystem: os.open('/'), renameat2, os.link) unrelated to changes; exact Android CI required.
+
+## Remaining roadmap scope
+- Wire OptInRetryPolicy, OwnershipFailoverGuard, WorkspaceStatePreflight into MainActivity UI (failover simulation, provider status, task board)
+- Connect RecentProviderFailureSignals to LiveQuotaSignalDetector for live PTY output monitoring
+- Connect AgentTaskOwnership to OwnershipFailoverGuard for ownership enforcement
+- Connect HandoffGitSnapshot to WorkspaceStatePreflight for workspace preflight
+- Android CI verification required; physical device/DeX acceptance requires owner request
+- All remaining Phase 14-20 code-implementable items are pure dev.clydevibe.term metadata modules

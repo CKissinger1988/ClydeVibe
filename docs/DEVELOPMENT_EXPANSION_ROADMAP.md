@@ -665,12 +665,12 @@ See [AGENT_HANDOFF.md](../AGENT_HANDOFF.md) for the active handoff, tested scope
 - Each module has focused JUnit4 tests; all compile cleanly via `lab-build :app:compileDebugKotlin`
 
 **Phase 18 policy modules (2027-01-02)** — Pure `dev.clydevibe.term` metadata-only units:
-- `SchedulePolicy` — work window definitions (one-shot/repeating daily/weekly/monthly), start evaluation, next-eligible-time computation
-- `DeadlinePolicy` — deadline tracking with status (ON_TRACK/AT_RISK/BLOCKED/PASSED), 10-minute staleness guard
-- `ChangeBudgetPolicy` — owner-configurable file/line/project change budgets with period reset, exceeded-limit reporting
+- `SchedulePolicy` — work window definitions (one-shot/repeating daily/weekly/monthly), start evaluation, next-eligible-time computation; connected to TaskInbox.Entry.schedulePolicy and evaluated in TaskInbox.prepare()
+- `DeadlinePolicy` — deadline tracking with status (ON_TRACK/AT_RISK/BLOCKED/PASSED), 10-minute staleness guard; connected to TaskInbox.Entry.deadlinePolicy and exposed via advisory TaskInbox.deadlineEvaluation()
+- `ChangeBudgetPolicy` — owner-configurable file/line/project change budgets with period reset, exceeded-limit reporting; connected to TaskInbox.Entry.changeBudget and exposed via TaskInbox.changeBudgetEvaluation()
 - `IndependentReview` — structured independent review records with Verdict options (GO/PAUSE/HOLD/REVIEW/ABORT), guard-based decision logic, advisory only, no state mutation
 - Each module has focused JUnit4 tests; all compile cleanly via `lab-build :app:compileDebugKotlin`
-- Connection to TaskInbox/AgentActivityJournal, local CI verification, and owner UI acceptance remain required
+- TaskInbox encode/decode round-trips verified for SchedulePolicy, DeadlinePolicy, and ChangeBudgetPolicy fields. Android CI verification and owner UI acceptance remain required.
 
 **Phase 19-20 code-implementable items (2027-01-02)** — Pure `dev.clydevibe.term` metadata policy units supporting scheduling, deadlines, and change budgets:
 - Schedule windows with repeat rules (daily/weekly/monthly) for queued task control
